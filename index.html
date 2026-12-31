@@ -99,18 +99,18 @@
     border-bottom:18px solid #ff5a4e; filter:drop-shadow(0 1px 4px rgba(0,0,0,.8));
   }
   #modeChip {
-    position:absolute; left:12px; top:calc(76px + env(safe-area-inset-top,0px));
-    padding:5px 11px; border-radius:999px; pointer-events:none;
-    font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    position:absolute; left:12px; top:calc(74px + env(safe-area-inset-top,0px));
+    padding:3px 9px; border-radius:999px; pointer-events:none;
+    font-size:11.5px; font-weight:800; letter-spacing:.03em;
     background:rgba(8,16,22,.68); border:1px solid rgba(255,255,255,.4); color:#eef4f2;
     text-shadow:0 1px 4px rgba(0,0,0,.7);
   }
   #modeChip.ar { border-color:#2ee6a8; color:#a6f7d4; }
   #modeChip.cam { border-color:#ffb03a; color:#ffd9a0; }
   #hideChip {
-    position:absolute; left:12px; top:calc(112px + env(safe-area-inset-top,0px));
-    padding:5px 11px; border-radius:999px; pointer-events:none; display:none;
-    font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    position:absolute; left:12px; top:calc(104px + env(safe-area-inset-top,0px));
+    padding:3px 9px; border-radius:999px; pointer-events:none; display:none;
+    font-size:11.5px; font-weight:800; letter-spacing:.03em;
     background:rgba(8,16,22,.68); border:1px solid #ffd34d; color:#ffe9a8;
     text-shadow:0 1px 4px rgba(0,0,0,.7);
   }
@@ -130,45 +130,37 @@
   .versionRow { display:flex; align-items:center; gap:10px; margin:2px 0 6px; flex-wrap:wrap; }
   .versionRow span.note { font-size:12.5px; color:#9fd8c9; }
   #hudVersion {
-    position:absolute; right:12px; top:calc(76px + env(safe-area-inset-top,0px));
+    position:absolute; right:12px; top:calc(74px + env(safe-area-inset-top,0px));
     pointer-events:none; text-shadow:0 1px 4px rgba(0,0,0,.7);
     background:rgba(8,16,22,.68);
   }
   #calibHint {
     position:absolute; left:50%; bottom:calc(150px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
-    transform:translateX(-50%); width:min(92vw,480px); text-align:center; pointer-events:none;
-    padding:12px 16px; border-radius:14px; display:none;
+    transform:translateX(-50%); width:max-content; max-width:92vw; text-align:center; pointer-events:none;
+    padding:8px 16px; border-radius:999px; display:none;
     background:rgba(6,20,16,.82); border:1px solid #2ee6a8; color:#eafff5;
-    font-size:16px; font-weight:700; line-height:1.4; text-shadow:0 1px 4px rgba(0,0,0,.7);
+    font-size:15px; font-weight:700; line-height:1.35; text-shadow:0 1px 4px rgba(0,0,0,.7);
   }
   #calibHint small { display:block; font-size:13px; font-weight:600; color:#b9e8d4; margin-top:3px; }
   /* ---------- Depth diagnostic view (v7) ---------- */
   #depthCanvas { position:absolute; inset:0; width:100%; height:100%; display:none;
     pointer-events:none; image-rendering:pixelated; }
   #depthCanvas.on { display:block; }
+  /* v9: minimal on-screen text, so screenshots stay clean. The depth
+     view is just the false-colour map, one short readout line and a
+     thin legend bar (red near → violet far, no labels). */
   #depthPanel {
-    position:absolute; left:12px; top:calc(150px + env(safe-area-inset-top,0px));
-    width:min(80vw,348px); display:none; pointer-events:none;
-    padding:9px 11px 8px; border-radius:12px;
-    background:rgba(5,12,16,.82); border:1px solid #35d3f4; color:#e8fbff;
-    font-size:11.5px; line-height:1.45;
+    position:absolute; left:12px; top:calc(134px + env(safe-area-inset-top,0px));
+    width:max-content; max-width:min(70vw,260px); display:none; pointer-events:none;
+    padding:6px 10px 7px; border-radius:10px;
+    background:rgba(5,12,16,.72); border:1px solid rgba(53,211,244,.7); color:#e8fbff;
+    font-size:11.5px; line-height:1.35;
   }
   #depthPanel.on { display:block; }
-  #depthPanel .dpTitle { font-size:12px; font-weight:900; letter-spacing:.07em;
-    text-transform:uppercase; color:#8feaff; margin-bottom:3px; }
   #depthReadout { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    white-space:pre-line; font-variant-numeric:tabular-nums; }
-  .dpLegend { height:10px; border-radius:5px; margin-top:7px;
+    font-variant-numeric:tabular-nums; }
+  .dpLegend { height:6px; border-radius:3px; margin-top:5px;
     background:linear-gradient(90deg,#ff281e,#ffb03a 28%,#37e05a 52%,#1e9bff 78%,#5a2ee6); }
-  /* Labels sit at their true positions on the log scale the map uses
-     (0,3 m → 6 m): 1 m ≈ 40 %, 2 m ≈ 63 %, 3 m ≈ 77 %. */
-  .dpScale { position:relative; height:14px; font-size:10px; color:#bfe9f5; margin-top:2px; }
-  .dpScale span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
-  .dpScale span:first-child { transform:none; }
-  .dpScale span:last-child { transform:translateX(-100%); }
-  .dpNote { font-size:10.5px; color:#cfe8df; margin-top:5px; line-height:1.4; }
-  .dpNoData { display:inline-block; width:10px; height:10px; border-radius:2px;
-    background:#3a0a4a; border:1px solid #b45ae0; vertical-align:-1px; margin-right:3px; }
   #depthBtn { display:block; margin-top:6px; font-size:13px; }
   #depthBtn.on { border-color:#35d3f4; color:#8feaff; background:rgba(20,70,90,.75); }
   #dmgVin { position:absolute; inset:0; pointer-events:none; opacity:0;
@@ -233,16 +225,13 @@
     <div class="stat"><div class="lab">Quedan</div><div class="val" id="leftVal">0</div></div>
     <button class="iconBtn" id="pauseBtn" aria-label="Pausar">❚❚</button>
   </div>
-  <div id="modeChip">Demo 3D</div>
-  <div id="hideChip">Escondido tras un mueble ✓ · no te ven</div>
+  <div id="modeChip">Demo</div>
+  <div id="hideChip">Escondido ✓</div>
   <div id="depthPanel">
-    <div class="dpTitle">Profundidad · diagnóstico</div>
-    <div id="depthReadout">Esperando datos…</div>
+    <div id="depthReadout">…</div>
     <div class="dpLegend"></div>
-    <div class="dpScale"><span style="left:0">0,3 m</span><span style="left:40%">1 m</span><span style="left:63%">2 m</span><span style="left:77%">3 m</span><span style="left:100%">6 m +</span></div>
-    <div class="dpNote"><span class="dpNoData"></span>sin datos · cajas cian = mueble aprendido (confirmado), amarillas = aún sin confirmar. Haz captura apuntando al sofá.</div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v8</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v9</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -263,35 +252,34 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
-    <p>Apunta con el centro de la pantalla, muévete por la habitación y dispara antes de que te alcancen. Avanzan despacio, para que puedas esconderte tras los muebles y ver cómo te pierden de vista; cada oleada trae más.</p>
-    <p><b>Nuevo en la v8:</b> corregida la oclusión. El mueble que ya bloqueaba tus disparos ahora también <b>tapa al monstruo que tenga detrás</b> y le corta el paso, para que tenga que rodearlo. Si aun así lo ves a través del sofá, pulsa <b>Profundidad</b> en AR y haz captura: el mapa en colores debe dibujar el sofá donde está el sofá.</p>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
+    <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan.</p>
     <div class="howto">
-      <div><b>1 · Mira</b>Gira el móvil (o arrastra en la demo) para apuntar con la mira central.</div>
-      <div><b>2 · Dispara</b>Botón FUEGO, toque en pantalla o barra espaciadora. Los ojos hacen daño doble.</div>
-      <div><b>3 · Sobrevive</b>Las flechas rojas avisan de monstruos fuera de tu vista. Escóndete tras un mueble: te tapa y los frena.</div>
+      <div><b>1 · Mira</b>Gira el móvil para apuntar.</div>
+      <div><b>2 · Dispara</b>Botón FUEGO. A los ojos, daño doble.</div>
+      <div><b>3 · Escóndete</b>Tras un mueble te pierden de vista.</div>
     </div>
     <button class="modeBtn primary" id="btnAR" disabled>
-      <b>Entrar en AR (WebXR)</b>
-      <span>Primero apuntarás al suelo para fijar la arena en tu habitación real: los portales quedan anclados ahí, los monstruos salen caminando sobre tu suelo y tus muebles los tapan y les cortan el paso. Necesita Chrome en Android con ARCore.</span>
+      <b>AR (WebXR)</b>
+      <span>Anclado a tu suelo; tus muebles los tapan.</span>
     </button>
     <button class="modeBtn" id="btnCam">
-      <b>Cámara sin anclaje</b>
-      <span>Tu cámara de fondo y monstruos flotando sobre la imagen, sin quedarse en ningún sitio de la habitación. Funciona en más móviles.</span>
+      <b>Cámara</b>
+      <span>Flotan sobre la imagen, sin anclaje.</span>
     </button>
     <button class="modeBtn" id="btnDemo">
-      <b>Probar sin cámara (demo 3D)</b>
-      <span>Un salón virtual para practicar la puntería. Arrastra para mirar; W A S D para moverte.</span>
+      <b>Demo 3D</b>
+      <span>Salón virtual. Arrastra para mirar; WASD para moverte.</span>
     </button>
-    <div id="xrStatus">Comprobando compatibilidad AR…</div>
-    <div class="safety">Antes de jugar en AR: despeja la zona, aparta objetos frágiles y no camines hacia atrás sin mirar. Mejor en una habitación amplia y bien iluminada.</div>
+    <div id="xrStatus">Comprobando AR…</div>
+    <div class="safety">En AR: despeja la zona y no camines hacia atrás sin mirar.</div>
   </div>
 </div>
 
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -301,7 +289,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -331,8 +319,10 @@
    v8 oclusión de verdad: la matriz de alineación del mapa de profundidad
    se leía mal (es un XRRigidTransform, no un DOMMatrix) y llegaba con
    valores inválidos, así que el mueble bloqueaba el disparo pero nunca
-   tapaba al monstruo ni le cortaba el paso. */
-var GAME_VERSION = 'v8';
+   tapaba al monstruo ni le cortaba el paso · v9 textos mínimos en
+   pantalla (profundidad y modo en una línea corta), para que las
+   capturas salgan limpias. */
+var GAME_VERSION = 'v9';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -525,20 +515,11 @@ function drawDepthView(){
 }
 function updateDiagReadout(){
   var el=document.getElementById('depthReadout');
-  if(mode==='demo' || mode==='menu'){
-    el.textContent='Demo: no hay mapa de profundidad (solo en AR).\n'+
-      'Las cajas cian son los muebles virtuales que frenan a los monstruos.';
-    return;
-  }
-  if(mode==='cam'){
-    el.textContent='Modo cámara: no hay mapa de profundidad.\n'+
-      'Entra en AR (WebXR) para diagnosticar qué ve el móvil.';
-    return;
-  }
+  if(mode==='demo' || mode==='menu'){ el.textContent='Sin profundidad (demo)'; return; }
+  if(mode==='cam'){ el.textContent='Sin profundidad (cámara)'; return; }
   if(!depthActive){
-    el.textContent='AR sin datos de profundidad todavía.\n'+
-      'features concedidas: '+(arGrantedFeatures.join(', ')||'—')+'\n'+
-      'Si no aparece «depth-sensing», Chrome/ARCore no lo concedió en esta sesión.';
+    el.textContent = arGrantedFeatures.indexOf('depth-sensing')>=0
+      ? 'Esperando profundidad…' : 'Sin profundidad ✗';
     return;
   }
   var total=0, strong=0;
@@ -547,14 +528,8 @@ function updateDiagReadout(){
     total++; if(cell.hits>=2) strong++;
   });
   var centre=(elapsed-centreDepthAt<1)?fmtM(centreDepth):'—';
-  var flipTxt=depthMatrixOk?'matriz ✓':'matriz ✗ (sin alinear)';
-  el.textContent=
-    'formato '+diagMeta.format+' · uso '+diagMeta.usage+' · '+depthTexW+'×'+depthTexH+'\n'+
-    'píxeles válidos '+diagMeta.validPct+'% · cerca (<2 m) '+diagMeta.nearPct+'%\n'+
-    'centro de pantalla: '+centre+' · escala raw '+diagMeta.rawScale+'\n'+
-    flipTxt+' · oclusión '+(depthOcclusion.enabled.value>0.5?'ACTIVA':'inactiva')+'\n'+
-    'suelo Y '+floorY.toFixed(2).replace('.',',')+' · '+arRefSpaceType+
-    ' · celdas mueble '+strong+'/'+total+' (confirmadas/total)';
+  var occl=(depthMatrixOk && depthOcclusion.enabled.value>0.5)?'oclusión ✓':'oclusión ✗';
+  el.textContent=centre+' · '+diagMeta.validPct+'% · muebles '+strong+' · '+occl;
 }
 var diagBoxPool=[];
 var diagBoxMats=null;
@@ -614,9 +589,8 @@ function updateDiagBoxes(){
 function updateDepthChip(){
   if(arPhase!=='locked') return;
   var text=!depthActive
-    ? (arenaDetected?'AR · anclado a tu suelo ✓':'AR · suelo estimado')
-    : (!depthMatrixOk ? 'AR · anclado · profundidad sin alinear'
-                      : 'AR · anclado · muebles ✓');
+    ? (arenaDetected?'AR ✓':'AR ~')
+    : (!depthMatrixOk ? 'AR ⚠' : 'AR · muebles ✓');
   if(text!==diagChipText){ diagChipText=text; setModeChip(text,'ar'); }
 }
 function flatRing(inner, outer, color, opacity){
@@ -1114,10 +1088,7 @@ function startWave(n){
   spawnQueue = 2 + n*2;
   waveSpawned = 0;
   spawnTimer = n===1 ? 1.6 : 0.9;
-  setBanner('OLEADA '+n, 2400);
-  $('banner').innerHTML = 'OLEADA '+n+'<small>'+(n===1
-    ? 'Van despacio: prueba a esconderte tras un mueble'
-    : spawnQueue+' monstruos en camino')+'</small>';
+  setBanner('OLEADA '+n, 2000);
   SFX.wave();
   if(n>1){ hp=Math.min(100,hp+18); }
   updateHUD();
@@ -1299,7 +1270,7 @@ function toMenu(){
   depthActive=false; depthMatrixOk=false; depthOcclusion.enabled.value=0; centreDepth=0;
   obstacleGrid.clear();
   $('fireBtn').textContent='FUEGO';
-  setModeChip('Demo 3D','');
+  setModeChip('Demo','');
   stopCam(); endXR();
   mode='menu';
   room.visible=true;
@@ -1318,14 +1289,14 @@ function toMenu(){
 /* ---- Demo ---- */
 $('btnDemo').addEventListener('click', function(){
   audio(); mode='demo';
-  setModeChip('Demo 3D','');
+  setModeChip('Demo','');
   room.visible=true;
   scene.background=new THREE.Color(0x1a242e);
   scene.fog=new THREE.Fog(0x1a242e,9,22);
   camera.position.set(0,1.55,3.4); yaw=0; pitch=-0.04;
   playerPos.copy(camera.position); floorY=0;
   beginPlay();
-  setBanner('¡Ahí vienen!<small>Arrastra para mirar · FUEGO para disparar</small>', 2600);
+  setBanner('¡Ahí vienen!', 2000);
 });
 
 /* ---- Context diagnosis: AR and camera need a secure (https) top-level page ----
@@ -1340,9 +1311,9 @@ var localFileCtx = (pageProtocol==='file:' || pageProtocol==='content:' || pageP
 var inFrame = false;
 try { inFrame = (window.self !== window.top); } catch(e){ inFrame = true; }
 var CONTEXT_HELP = localFileCtx
-  ? 'Estás abriendo el juego como archivo local ('+pageProtocol+'…), y ahí Chrome bloquea la cámara y el AR aunque des permiso. Ábrelo desde su enlace https en Chrome —no desde Descargas ni Archivos— y funcionará; mientras tanto, la demo 3D sí va aquí.'
+  ? 'Ábrelo desde su enlace https en Chrome: como archivo local, Chrome bloquea la cámara y el AR. La demo sí funciona aquí.'
   : (!secureCtx
-    ? 'Esta página no se está sirviendo por https, y sin eso Chrome bloquea la cámara y el AR. Ábrela desde su enlace https en Chrome; mientras tanto, la demo 3D sí va aquí.'
+    ? 'Sin https, Chrome bloquea la cámara y el AR. Ábrelo desde su enlace https en Chrome; la demo sí funciona aquí.'
     : '');
 function setStatus(msg){ $('xrStatus').textContent = msg; }
 function suggest(btnId){
@@ -1364,18 +1335,18 @@ function camErrorText(err){
   var name = err && err.name ? err.name : '';
   if(CONTEXT_HELP) return CONTEXT_HELP;
   if(name==='NotAllowedError' || name==='SecurityError')
-    return 'La cámara está bloqueada para esta página'+(inFrame?' dentro de esta vista':'')+'. Ábrela en Chrome desde su enlace https y, cuando lo pida, permite la cámara; si ya la denegaste, actívala en el candado de la barra de direcciones → Permisos → Cámara. La demo 3D funciona sin cámara.';
+    return 'Cámara bloqueada'+(inFrame?' en esta vista':'')+'. Ábrelo en Chrome (https) y permite la cámara (candado → Permisos → Cámara). La demo funciona sin cámara.';
   if(name==='NotFoundError' || name==='OverconstrainedError')
-    return 'No se encontró una cámara trasera utilizable en este dispositivo. Prueba la demo 3D.';
+    return 'Sin cámara trasera utilizable. Prueba la demo.';
   if(name==='NotReadableError' || name==='AbortError')
-    return 'La cámara está ocupada por otra app o no responde. Ciérrala, espera unos segundos y reinténtalo; o prueba la demo 3D.';
-  return 'No se pudo abrir la cámara'+(cleanErr(err)?' ('+cleanErr(err)+')':'')+'. Revisa el permiso de cámara de Chrome o prueba la demo 3D.';
+    return 'La cámara está ocupada por otra app. Ciérrala y reinténtalo, o prueba la demo.';
+  return 'No se pudo abrir la cámara'+(cleanErr(err)?' ('+cleanErr(err)+')':'')+'. Revisa el permiso o prueba la demo.';
 }
 var camBannerNote='';
 function startCamera(){
   audio();
   if(CONTEXT_HELP || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    setStatus(CONTEXT_HELP || 'Este navegador no deja usar la cámara aquí. Ábrelo en Chrome desde su enlace https, o prueba la demo 3D.');
+    setStatus(CONTEXT_HELP || 'Sin cámara aquí: ábrelo en Chrome (https) o prueba la demo.');
     suggest('btnDemo');
     return;
   }
@@ -1395,10 +1366,10 @@ function startCamera(){
       v.play().catch(function(){});
       mode='cam'; room.visible=false; scene.background=null; scene.fog=null;
       camera.position.set(0,1.55,0); yaw=0; pitch=0; playerPos.copy(camera.position); floorY=0;
-      setModeChip('Cámara · sin anclaje','cam');
+      setModeChip('Cámara','cam');
       suggest(null);
       beginPlay();
-      setBanner((camBannerNote||'Modo cámara · sin anclaje')+'<small>Flotan sobre la imagen y te siguen: no están en ningún sitio de la habitación</small>', 3800);
+      setBanner(camBannerNote||'Cámara', 2000);
       camBannerNote='';
     })
     .catch(function(err){
@@ -1441,15 +1412,15 @@ if(CONTEXT_HELP){
     xrSupported=ok;
     $('btnAR').disabled=!ok;
     setStatus(ok
-      ? 'AR disponible en este dispositivo: pulsa «Entrar en AR», permite la cámara y mueve el móvil despacio para que detecte tu habitación.'
-      : 'Este navegador no ofrece AR WebXR (suele pasar dentro de apps o en iPhone). Ábrelo en Chrome en tu Android; mientras tanto, el modo cámara y la demo funcionan aquí.');
+      ? 'AR disponible ✓'
+      : 'Sin AR WebXR aquí: ábrelo en Chrome en tu Android. Cámara y demo funcionan aquí.');
     if(!ok) suggest('btnCam');
   }).catch(function(){
-    setStatus('No se pudo comprobar el AR. El modo cámara y la demo 3D siguen disponibles.');
+    setStatus('No se pudo comprobar el AR. Cámara y demo siguen disponibles.');
     suggest('btnCam');
   });
 } else {
-  setStatus('Este navegador no ofrece AR WebXR (suele pasar dentro de apps o en iPhone). Ábrelo en Chrome en tu Android; mientras tanto, el modo cámara y la demo funcionan aquí.');
+  setStatus('Sin AR WebXR aquí: ábrelo en Chrome en tu Android. Cámara y demo funcionan aquí.');
   suggest('btnCam');
 }
 $('btnAR').addEventListener('click', function(){
@@ -1457,7 +1428,7 @@ $('btnAR').addEventListener('click', function(){
   if(!navigator.xr) return;
   if(CONTEXT_HELP){ setStatus(CONTEXT_HELP); suggest('btnDemo'); return; }
   $('btnAR').disabled = true;
-  setStatus('Iniciando AR… permite la cámara si Chrome lo pide.');
+  setStatus('Iniciando AR…');
   var overlayEl=$('overlay');
   /* No requiredFeatures at all: requiring 'local' made some Chrome/ARCore
      builds reject the session outright ("The specified session
@@ -1489,16 +1460,16 @@ function onXRFailed(err){
   var name = err && err.name ? err.name : '';
   var why;
   if(name==='NotSupportedError')
-    why = 'este móvil o Chrome no ofrece sesión AR (puede faltar «Servicios de Google Play para RA»/ARCore, estar desactualizado o que el modelo aún no esté certificado). Actualiza Chrome y ese servicio desde Play Store y reinténtalo';
+    why = 'este móvil o Chrome no ofrece sesión AR. Actualiza Chrome y «Servicios de Google Play para RA» y reinténtalo';
   else if(name==='SecurityError' || name==='NotAllowedError')
-    why = 'el permiso de cámara/AR está bloqueado'+(inFrame?' dentro de esta vista':'')+'. Ábrelo en Chrome desde su enlace https y permite la cámara';
+    why = 'permiso de cámara/AR bloqueado'+(inFrame?' en esta vista':'')+'. Ábrelo en Chrome (https) y permite la cámara';
   else
     why = cleanErr(err) || 'permiso denegado';
   /* Do not leave the player at a dead end: fall through to camera mode,
      which needs no ARCore. If that also fails it explains itself. */
-  setStatus('No se pudo iniciar el AR: '+why+'. Te abro el modo cámara, que no necesita ARCore.');
+  setStatus('Sin AR: '+why+'. Abro el modo cámara.');
   suggest('btnCam');
-  camBannerNote='AR no disponible · modo cámara';
+  camBannerNote='AR no disponible';
   startCamera();
 }
 function onXRSession(session){
@@ -1544,9 +1515,9 @@ function onXRSession(session){
     $('pauseWrap').classList.add('hidden');
     $('overlay').classList.add('on');
     $('fireBtn').textContent='FIJAR';
-    setModeChip('AR · buscando suelo…','ar');
+    setModeChip('AR · suelo…','ar');
     var hint=$('calibHint');
-    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos, mirando también los muebles · botón Profundidad para ver lo que cree ver tu móvil</small>';
+    hint.textContent='Apunta al suelo';
     hint.style.display='block';
     /* Hit-test source from the viewer (centre of screen). */
     if(granted.indexOf('hit-test')>=0 && session.requestHitTestSource){
@@ -1574,7 +1545,7 @@ function confirmArena(){
     /* No floor hit yet: nudge, do not silently start unanchored. The
        timeout fallback in step() is the only way in without a hit. */
     var hint=$('calibHint');
-    hint.innerHTML='Aún no veo tu suelo<small>Apunta hacia abajo, a una zona despejada y con luz, y mueve el móvil despacio</small>';
+    hint.textContent='Aún no veo el suelo';
     if(navigator.vibrate) navigator.vibrate(60);
   }
 }
@@ -1612,13 +1583,7 @@ function lockArena(center, hitResult, detected){
   audio(); SFX.wave();
   if(navigator.vibrate) navigator.vibrate([30,50,30]);
   beginPlay();
-  setBanner(detected?'¡Arena anclada a tu suelo!':'Arena colocada (suelo estimado)',
-    4200);
-  $('banner').innerHTML=(detected?'¡Arena anclada a tu suelo!':'Arena colocada · suelo estimado')
-    +'<small>'+(depthActive
-      ? 'Tus muebles tapan y frenan a los monstruos: escóndete tras el sofá y tendrán que rodearlo'
-      : 'Los portales verdes quedan fijos en tu habitación: camina alrededor y saldrán de ahí')
-    +'</small>';
+  setBanner(detected?'¡Anclado!':'Arena lista', 2000);
 }
 /* ---- Depth sensing: occlusion texture + furniture learning ----
    Converts each ARCore depth frame to metres, uploads it for the
@@ -1819,7 +1784,7 @@ function updateAR(frame, dt){
       var pulse=1+Math.sin(elapsed*5)*0.07;
       floorReticle.scale.setScalar(pulse);
       if(arHasDomOverlay){
-        $('calibHint').innerHTML='Suelo detectado ✓<small>Toca FIJAR (o la pantalla) y la arena quedará anclada justo ahí</small>';
+        $('calibHint').textContent='Suelo ✓ · toca FIJAR';
       } else if(hitStableFor>1.4){
         /* No HTML HUD in this session: lock automatically once stable. */
         lockArena(floorHitPos.clone(), lastHitResult, true);
@@ -2205,8 +2170,8 @@ function step(dt, frame){
     hideChip.dataset.state=hideState;
     hideChip.classList.toggle('on', hideState!=='');
     hideChip.classList.toggle('partial', hideState==='some');
-    if(hideState==='all') hideChip.textContent='Escondido tras un mueble ✓ · no te ven';
-    else if(hideState==='some') hideChip.textContent='Algunos te han perdido de vista · otros te ven';
+    if(hideState==='all') hideChip.textContent='Escondido ✓';
+    else if(hideState==='some') hideChip.textContent='Algunos no te ven';
   }
   if(playing&&!paused){ updateIndicators(); updateReticle(); }
 }
