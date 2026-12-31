@@ -98,6 +98,23 @@
     border-left:11px solid transparent; border-right:11px solid transparent;
     border-bottom:18px solid #ff5a4e; filter:drop-shadow(0 1px 4px rgba(0,0,0,.8));
   }
+  #modeChip {
+    position:absolute; left:12px; top:calc(76px + env(safe-area-inset-top,0px));
+    padding:5px 11px; border-radius:999px; pointer-events:none;
+    font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    background:rgba(8,16,22,.68); border:1px solid rgba(255,255,255,.4); color:#eef4f2;
+    text-shadow:0 1px 4px rgba(0,0,0,.7);
+  }
+  #modeChip.ar { border-color:#2ee6a8; color:#a6f7d4; }
+  #modeChip.cam { border-color:#ffb03a; color:#ffd9a0; }
+  #calibHint {
+    position:absolute; left:50%; bottom:calc(150px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    transform:translateX(-50%); width:min(92vw,480px); text-align:center; pointer-events:none;
+    padding:12px 16px; border-radius:14px; display:none;
+    background:rgba(6,20,16,.82); border:1px solid #2ee6a8; color:#eafff5;
+    font-size:16px; font-weight:700; line-height:1.4; text-shadow:0 1px 4px rgba(0,0,0,.7);
+  }
+  #calibHint small { display:block; font-size:13px; font-weight:600; color:#b9e8d4; margin-top:3px; }
   #dmgVin { position:absolute; inset:0; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, transparent 46%, rgba(255,40,30,.55) 100%); transition:opacity .45s ease; }
   #floaters { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
@@ -159,7 +176,9 @@
     <div class="stat"><div class="lab">Quedan</div><div class="val" id="leftVal">0</div></div>
     <button class="iconBtn" id="pauseBtn" aria-label="Pausar">❚❚</button>
   </div>
+  <div id="modeChip">Demo 3D</div>
   <div id="banner"></div>
+  <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
     <div class="tick t"></div><div class="tick b"></div><div class="tick l"></div><div class="tick r"></div></div>
   <div id="hitmark"></div>
@@ -185,11 +204,11 @@
     </div>
     <button class="modeBtn primary" id="btnAR" disabled>
       <b>Entrar en AR (WebXR)</b>
-      <span>Monstruos anclados en tu habitación real, con la cámara. Necesita Chrome en Android con ARCore.</span>
+      <span>Primero apuntarás al suelo para fijar la arena en tu habitación real: los portales quedan anclados ahí y los monstruos salen caminando sobre tu suelo. Necesita Chrome en Android con ARCore.</span>
     </button>
     <button class="modeBtn" id="btnCam">
       <b>Cámara sin anclaje</b>
-      <span>Tu cámara de fondo y monstruos flotando sobre la imagen. Funciona en más móviles.</span>
+      <span>Tu cámara de fondo y monstruos flotando sobre la imagen, sin quedarse en ningún sitio de la habitación. Funciona en más móviles.</span>
     </button>
     <button class="modeBtn" id="btnDemo">
       <b>Probar sin cámara (demo 3D)</b>
@@ -284,6 +303,41 @@ scene.add(sun);
 var fill = new THREE.DirectionalLight(0x9fd8ff, 0.55);
 fill.position.set(-5, 3, -4);
 scene.add(fill);
+
+/* ================= AR anchoring visuals =================
+   The whole point of AR mode: a floor point the player picks on the REAL
+   floor (WebXR hit-test), an arena ring + spawn portals that stay fixed
+   at those world coordinates while the player walks around them, and
+   monsters that emerge from the portals and walk on that floor plane.
+   Camera mode has none of this: monsters float relative to the phone. */
+function flatRing(inner, outer, color, opacity){
+  var m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 48),
+    new THREE.MeshBasicMaterial({color:color, transparent:true, opacity:opacity,
+      depthWrite:false, side:THREE.DoubleSide}));
+  m.rotation.x = -Math.PI/2; m.renderOrder = 3; m.visible = false;
+  scene.add(m); return m;
+}
+var floorReticle = flatRing(0.16, 0.21, 0xffb03a, 0.95);       // follows hit-test on real floor
+var floorDot = flatRing(0.0, 0.035, 0xffb03a, 0.95);
+var arenaRing = flatRing(1.98, 2.06, 0x2ee6a8, 0.4);           // arena boundary, world-locked
+var portalMeshes = [];
+for(var pmi=0; pmi<6; pmi++){
+  portalMeshes.push(flatRing(0.3, 0.42, 0xa6f750, 0.85));
+  portalMeshes.push(flatRing(0.08, 0.16, 0x2ee6a8, 0.7));
+}
+var arPhase = 'idle';            // idle | calibrating | locked
+var arHitSource = null, arHitState = 'idle';  // idle|pending|ready|unavailable
+var arAnchor = null, arHasDomOverlay = true, arRefSpaceType = 'local-floor';
+var arenaCenter = new THREE.Vector3(), portals = [];
+var floorHitPos = null, lastHitResult = null, hitStableFor = 0, calibTimer = 0, lockedAt = -10;
+function setModeChip(text, cls){
+  var chip = $('modeChip'); chip.textContent = text; chip.className = cls || '';
+}
+function hideARVisuals(){
+  floorReticle.visible = floorDot.visible = arenaRing.visible = false;
+  portalMeshes.forEach(function(m){ m.visible = false; });
+  $('calibHint').style.display = 'none';
+}
 
 /* ================= Demo room ================= */
 var room = new THREE.Group();
@@ -490,11 +544,17 @@ function buildMonster(type){
       });
     }
   }
-  // soft blob shadow (helps grounding in AR where real shadows don't land)
+  // soft blob shadow + contact ring on the floor plane (in AR this sits on
+  // the real floor; hidden in camera mode, where monsters float)
   var blob = new THREE.Mesh(new THREE.CircleGeometry(0.42,24),
-    new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.32, depthWrite:false}));
+    new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.42, depthWrite:false}));
   blob.rotation.x=-Math.PI/2; blob.position.y=0.015; blob.renderOrder=1; g.add(blob);
   parts.blob = blob;
+  var ring = new THREE.Mesh(new THREE.RingGeometry(0.4,0.47,36),
+    new THREE.MeshBasicMaterial({color:T.color, transparent:true, opacity:0.8,
+      depthWrite:false, side:THREE.DoubleSide}));
+  ring.rotation.x=-Math.PI/2; ring.position.y=0.02; ring.renderOrder=2; g.add(ring);
+  parts.ring = ring;
 
   // HP bar (billboarded in update)
   var hpG = new THREE.Group(); hpG.position.y = 1.52; g.add(hpG);
@@ -603,13 +663,24 @@ function spawnMonster(preview){
   var fwd=new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y=0;
   if(fwd.lengthSq()<0.001) fwd.set(0,0,-1); fwd.normalize();
   var baseAng=Math.atan2(fwd.x,fwd.z);
-  var ang, dist;
-  if(preview){ ang=baseAng + (monsters.length-1)*0.85; dist=3.1; }
-  else if(waveSpawned===0){ ang=baseAng+(Math.random()*2-1)*0.18; dist=3.3; }
-  else if(Math.random()<0.68){ ang=baseAng+(Math.random()*2-1)*1.25; dist=3.0+Math.random()*1.6; }
-  else { ang=baseAng+Math.random()*Math.PI*2; dist=3.2+Math.random()*1.4; }
-  var px=playerPos.x+Math.sin(ang)*dist, pz=playerPos.z+Math.cos(ang)*dist;
-  if(mode==='demo'||preview){ px=Math.max(-4.9,Math.min(4.9,px)); pz=Math.max(-3.9,Math.min(3.9,pz)); }
+  var ang, dist, px, pz, fromPortal=false;
+  if(mode==='ar' && !preview && portals.length){
+    /* AR: emerge from a portal fixed on the real floor. The portal does
+       not move with the player, so walking around it shows real parallax. */
+    var cands=portals.filter(function(p){
+      var d=Math.hypot(p.x-playerPos.x, p.z-playerPos.z);
+      return d>1.3 && d<3.6;
+    });
+    var portal=(cands.length?cands:portals)[Math.floor(Math.random()*(cands.length||portals.length))];
+    px=portal.x; pz=portal.z; fromPortal=true;
+  } else {
+    if(preview){ ang=baseAng + (monsters.length-1)*0.85; dist=3.1; }
+    else if(waveSpawned===0){ ang=baseAng+(Math.random()*2-1)*0.18; dist=3.3; }
+    else if(Math.random()<0.68){ ang=baseAng+(Math.random()*2-1)*1.25; dist=3.0+Math.random()*1.6; }
+    else { ang=baseAng+Math.random()*Math.PI*2; dist=3.2+Math.random()*1.4; }
+    px=playerPos.x+Math.sin(ang)*dist; pz=playerPos.z+Math.cos(ang)*dist;
+    if(mode==='demo'||preview){ px=Math.max(-4.9,Math.min(4.9,px)); pz=Math.max(-3.9,Math.min(3.9,pz)); }
+  }
 
   var hpScale = 1 + (wave-1)*0.22;
   var m={
@@ -618,8 +689,14 @@ function spawnMonster(preview){
     speed:T.speed*(1+(wave-1)*0.07)*(0.9+Math.random()*0.25),
     dmg:T.dmg, score:T.score, fly:T.fly,
     phase:Math.random()*Math.PI*2, attackCd:0, flash:0, dead:0, preview:!!preview,
-    baseY: floorY + T.fly
+    /* AR/demo: feet on the floor plane. Camera: deliberately floating at
+       chest height over the image, with no floor contact at all. */
+    grounded: mode!=='cam',
+    emerge: fromPortal ? 0.5 : 0, fullScale: T.scale,
+    baseY: mode==='cam' ? 0.55 + T.fly*0.55 : floorY + T.fly
   };
+  if(mode==='cam'){ m.parts.blob.visible=false; m.parts.ring.visible=false; }
+  if(fromPortal) m.group.scale.setScalar(0.01);
   m.group.position.set(px, m.baseY, pz);
   m.group.traverse(function(o){ if(o.userData.isMonsterPart) o.userData.monster=m; });
   scene.add(m.group);
@@ -685,6 +762,8 @@ function tracer(from, to, color){
 
 /* ================= Shooting ================= */
 function shoot(){
+  if(mode==='ar' && arPhase==='calibrating'){ confirmArena(); return; }
+  if(elapsed-lockedAt<0.6) return;   // the tap that locked the arena is not a shot
   if(!playing||paused) return;
   audio();
   if(reloading>0) return;
@@ -739,7 +818,7 @@ function killMonster(m, point){
   burst(m.group.position.clone().add(new THREE.Vector3(0,0.75,0)),
         m.type==='bruto'?0x9a72c9:(m.type==='volador'?0x2ee6a8:0xff7a6b), 34, 1.7);
   floater(point||m.group.position.clone().add(new THREE.Vector3(0,1.2,0)), '+'+gained);
-  m.parts.hpG.visible=false; m.parts.blob.visible=false;
+  m.parts.hpG.visible=false; m.parts.blob.visible=false; m.parts.ring.visible=false;
   updateHUD();
 }
 function startReload(){
@@ -787,6 +866,9 @@ function gameOver(){
 function toMenu(){
   playing=false; paused=false; previewMode=true;
   xrReticle.visible=false;
+  arPhase='idle'; portals=[]; hideARVisuals();
+  $('fireBtn').textContent='FUEGO';
+  setModeChip('Demo 3D','');
   stopCam(); endXR();
   mode='menu';
   room.visible=true;
@@ -805,6 +887,7 @@ function toMenu(){
 /* ---- Demo ---- */
 $('btnDemo').addEventListener('click', function(){
   audio(); mode='demo';
+  setModeChip('Demo 3D','');
   room.visible=true;
   scene.background=new THREE.Color(0x1a242e);
   scene.fog=new THREE.Fog(0x1a242e,9,22);
@@ -881,9 +964,10 @@ function startCamera(){
       v.play().catch(function(){});
       mode='cam'; room.visible=false; scene.background=null; scene.fog=null;
       camera.position.set(0,1.55,0); yaw=0; pitch=0; playerPos.copy(camera.position); floorY=0;
+      setModeChip('Cámara · sin anclaje','cam');
       suggest(null);
       beginPlay();
-      setBanner((camBannerNote||'Modo cámara')+'<small>Gira sobre ti: vienen por todos lados</small>', 3400);
+      setBanner((camBannerNote||'Modo cámara · sin anclaje')+'<small>Flotan sobre la imagen y te siguen: no están en ningún sitio de la habitación</small>', 3800);
       camBannerNote='';
     })
     .catch(function(err){
@@ -984,37 +1068,179 @@ function onXRFailed(err){
 function onXRSession(session){
   xrSession=session;
   var granted = session.enabledFeatures || [];
-  var hasDomOverlay = granted.indexOf('dom-overlay')>=0;
+  arHasDomOverlay = granted.indexOf('dom-overlay')>=0;
   /* Pick the best reference space the session actually granted, so three
      does not request one that was never enabled. */
-  var refSpace = granted.indexOf('local-floor')>=0 ? 'local-floor'
+  arRefSpaceType = granted.indexOf('local-floor')>=0 ? 'local-floor'
                : (granted.indexOf('local')>=0 ? 'local' : 'viewer');
-  try { renderer.xr.setReferenceSpaceType(refSpace); } catch(e){}
+  try { renderer.xr.setReferenceSpaceType(arRefSpaceType); } catch(e){}
   mode='ar'; room.visible=false; scene.background=null; scene.fog=null;
-  xrReticle.visible = !hasDomOverlay;
+  xrReticle.visible = !arHasDomOverlay;
   session.addEventListener('select', function(){ shoot(); });
   session.addEventListener('end', function(){
     xrSession=null;
     xrReticle.visible=false;
+    if(arHitSource && arHitSource.cancel) try{ arHitSource.cancel(); }catch(e){}
+    arHitSource=null; arHitState='idle';
+    if(arAnchor && arAnchor.delete) try{ arAnchor.delete(); }catch(e){}
+    arAnchor=null;
     $('btnAR').disabled = !xrSupported;
     if(mode==='ar'){ toMenu(); }
   });
   Promise.resolve(renderer.xr.setSession(session)).then(function(){
     if(xrSession!==session || mode!=='ar') return;
-    if(refSpace==='local-floor') floorY = 0;
-    else if(refSpace==='local'){
-      var p=new THREE.Vector3(); camera.getWorldPosition(p);
-      floorY = (p.y>0.5 ? p.y : 1.45) - 1.45;
-    } else floorY = -1.45;
+    /* Do NOT start the waves yet. First the player points at the real
+       floor and locks the arena there (hit-test); only then do monsters
+       spawn, from portals fixed at those world coordinates. Starting
+       immediately around the player is what made AR feel identical to
+       the unanchored camera mode. */
     suggest(null);
-    beginPlay();
-    setBanner('¡AR activada!<small>Muévete por la habitación y dispara '+(hasDomOverlay?'con FUEGO o tocando la pantalla':'tocando la pantalla')+'</small>', 3400);
+    previewMode=false;
+    resetGame();
+    playing=false; paused=false;
+    arPhase='calibrating'; calibTimer=0; hitStableFor=0;
+    floorHitPos=null; lastHitResult=null; portals=[];
+    $('startWrap').classList.add('hidden');
+    $('endWrap').classList.add('hidden');
+    $('pauseWrap').classList.add('hidden');
+    $('overlay').classList.add('on');
+    $('fireBtn').textContent='FIJAR';
+    setModeChip('AR · buscando suelo…','ar');
+    var hint=$('calibHint');
+    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos hasta que aparezca el anillo sobre tu suelo</small>';
+    hint.style.display='block';
+    /* Hit-test source from the viewer (centre of screen). */
+    if(granted.indexOf('hit-test')>=0 && session.requestHitTestSource){
+      arHitState='pending';
+      session.requestReferenceSpace('viewer').then(function(viewerSpace){
+        return session.requestHitTestSource({space:viewerSpace});
+      }).then(function(src){
+        if(xrSession===session){ arHitSource=src; arHitState='ready'; }
+      }).catch(function(){ arHitState='unavailable'; });
+    } else {
+      arHitState='unavailable';
+    }
   }).catch(function(err){
     /* Session granted but rendering could not start: close it cleanly and
        fall back instead of leaving a black AR view. */
     try { session.end(); } catch(e){}
     onXRFailed(err);
   });
+}
+/* Player tapped FIJAR / screen during calibration. */
+function confirmArena(){
+  if(floorHitPos){
+    lockArena(floorHitPos.clone(), lastHitResult, true);
+  } else {
+    /* No floor hit yet: nudge, do not silently start unanchored. The
+       timeout fallback in step() is the only way in without a hit. */
+    var hint=$('calibHint');
+    hint.innerHTML='Aún no veo tu suelo<small>Apunta hacia abajo, a una zona despejada y con luz, y mueve el móvil despacio</small>';
+    if(navigator.vibrate) navigator.vibrate(60);
+  }
+}
+function lockArena(center, hitResult, detected){
+  arPhase='locked'; lockedAt=elapsed;
+  arenaCenter.copy(center);
+  floorY=center.y;
+  portals=[];
+  for(var i=0;i<6;i++){
+    var a=i/6*Math.PI*2 + 0.5;
+    var r=(i%2===0)?2.0:1.65;
+    portals.push(new THREE.Vector3(center.x+Math.sin(a)*r, center.y, center.z+Math.cos(a)*r));
+  }
+  arenaRing.position.set(center.x, center.y+0.012, center.z);
+  arenaRing.visible=true;
+  portalMeshes.forEach(function(mesh, idx){
+    var p=portals[Math.floor(idx/2)];
+    mesh.position.set(p.x, p.y+0.014+(idx%2)*0.004, p.z);
+    mesh.visible=true;
+  });
+  floorReticle.visible=false; floorDot.visible=false;
+  $('calibHint').style.display='none';
+  $('fireBtn').textContent='FUEGO';
+  setModeChip(detected?'AR · anclado a tu suelo ✓':'AR · suelo estimado','ar');
+  /* Real XR anchor on the detected floor point, when granted: ARCore
+     keeps correcting its pose as tracking improves, and updateAR()
+     shifts arena, portals and monsters by the same delta. */
+  if(hitResult && hitResult.createAnchor){
+    try{
+      hitResult.createAnchor().then(function(anchor){ arAnchor=anchor; })
+        .catch(function(){ arAnchor=null; });
+    }catch(e){ arAnchor=null; }
+  }
+  audio(); SFX.wave();
+  if(navigator.vibrate) navigator.vibrate([30,50,30]);
+  beginPlay();
+  setBanner(detected?'¡Arena anclada a tu suelo!':'Arena colocada (suelo estimado)',
+    4200);
+  $('banner').innerHTML=(detected?'¡Arena anclada a tu suelo!':'Arena colocada · suelo estimado')
+    +'<small>Los portales verdes quedan fijos en tu habitación: camina alrededor y saldrán de ahí</small>';
+}
+/* Per-frame AR work: hit-test reticle while calibrating, anchor drift
+   correction once locked. Called from step() with the XR frame. */
+var _hitQ=new THREE.Quaternion(), _up=new THREE.Vector3();
+function updateAR(frame, dt){
+  if(!frame) return;
+  var refSpace=null;
+  try{ refSpace=renderer.xr.getReferenceSpace(); }catch(e){}
+  if(!refSpace) return;
+  if(arPhase==='calibrating' && arHitSource){
+    var results=[];
+    try{ results=frame.getHitTestResults(arHitSource); }catch(e){}
+    var found=null;
+    for(var i=0;i<results.length;i++){
+      var pose=results[i].getPose(refSpace);
+      if(!pose) continue;
+      var p=pose.transform.position, o=pose.transform.orientation;
+      _hitQ.set(o.x,o.y,o.z,o.w);
+      _up.set(0,1,0).applyQuaternion(_hitQ);
+      /* Floor-like surface only: facing up and below the phone. This
+         rejects walls and tabletops the centre ray may cross. */
+      if(_up.y>0.72 && p.y<playerPos.y-0.45){
+        found={pos:new THREE.Vector3(p.x,p.y,p.z), result:results[i]};
+        break;
+      }
+    }
+    if(found){
+      var moved=floorHitPos?found.pos.distanceTo(floorHitPos):1;
+      floorHitPos=found.pos; lastHitResult=found.result;
+      hitStableFor=(moved<0.06)?hitStableFor+dt:0;
+      floorReticle.position.set(found.pos.x, found.pos.y+0.012, found.pos.z);
+      floorDot.position.copy(floorReticle.position);
+      floorReticle.visible=floorDot.visible=true;
+      var ready=hitStableFor>0.25;
+      var col=ready?0x2ee6a8:0xffb03a;
+      floorReticle.material.color.setHex(col);
+      floorDot.material.color.setHex(col);
+      var pulse=1+Math.sin(elapsed*5)*0.07;
+      floorReticle.scale.setScalar(pulse);
+      if(arHasDomOverlay){
+        $('calibHint').innerHTML='Suelo detectado ✓<small>Toca FIJAR (o la pantalla) y la arena quedará anclada justo ahí</small>';
+      } else if(hitStableFor>1.4){
+        /* No HTML HUD in this session: lock automatically once stable. */
+        lockArena(floorHitPos.clone(), lastHitResult, true);
+      }
+    } else {
+      floorHitPos=null; lastHitResult=null; hitStableFor=0;
+      floorReticle.visible=floorDot.visible=false;
+    }
+  }
+  if(arPhase==='locked' && arAnchor && frame.getPose){
+    var ap=null;
+    try{ ap=frame.getPose(arAnchor.anchorSpace, refSpace); }catch(e){}
+    if(ap){
+      var np=new THREE.Vector3(ap.transform.position.x, ap.transform.position.y, ap.transform.position.z);
+      var delta=np.clone().sub(arenaCenter);
+      if(delta.lengthSq()>0.000004 && delta.length()<0.5){
+        arenaCenter.copy(np); floorY=np.y;
+        arenaRing.position.add(delta);
+        portalMeshes.forEach(function(m){ m.position.add(delta); });
+        portals.forEach(function(p){ p.add(delta); });
+        monsters.forEach(function(m){ m.group.position.add(delta); m.baseY+=delta.y; });
+      }
+    }
+  }
 }
 
 /* ---- HUD buttons ---- */
@@ -1111,13 +1337,13 @@ function updateReticle(){
 
 /* ================= Main loop ================= */
 var clock=new THREE.Clock();
-function animate(){
+function animate(time, frame){
   var dt=Math.min(clock.getDelta(), 0.05);
   elapsed+=dt;
-  try{ step(dt); }catch(err){ /* keep loop alive */ }
+  try{ step(dt, frame); }catch(err){ /* keep loop alive */ }
   renderer.render(scene,camera);
 }
-function step(dt){
+function step(dt, frame){
   // camera control per mode
   if(mode==='demo'||mode==='menu'){
     camera.quaternion.setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
@@ -1140,6 +1366,25 @@ function step(dt){
     playerPos.copy(camera.position);
   } else if(mode==='ar'){
     camera.getWorldPosition(playerPos);
+    updateAR(frame, dt);
+    if(arPhase==='calibrating'){
+      calibTimer+=dt;
+      /* Fallback only if hit-test is unavailable or the floor never
+         resolves: estimate the floor and still fix portals in world
+         space 2 m ahead, instead of spawning around the player. */
+      var limit=(arHitState==='unavailable')?3.5:16;
+      if(calibTimer>limit){
+        var f=new THREE.Vector3(); camera.getWorldDirection(f); f.y=0;
+        if(f.lengthSq()<0.001) f.set(0,0,-1); f.normalize();
+        var estY=(arRefSpaceType==='local-floor')?0:playerPos.y-1.45;
+        lockArena(new THREE.Vector3(playerPos.x+f.x*2.0, estY, playerPos.z+f.z*2.0), null, false);
+      }
+    }
+    if(arPhase==='locked'){
+      var pp=0.72+Math.sin(elapsed*4)*0.2;
+      portalMeshes.forEach(function(m,idx){ m.material.opacity=(idx%2===0)?pp:pp*0.8; });
+      arenaRing.material.opacity=0.32+Math.sin(elapsed*2)*0.1;
+    }
   }
   if(shake>0 && mode!=='ar'){
     camera.position.x+=(Math.random()-0.5)*shake*0.05;
@@ -1187,7 +1432,11 @@ function step(dt){
       m.parts.body.position.y=Math.abs(Math.sin(t*0.6))*0.06;
       m.parts.body.rotation.y=Math.sin(elapsed*0.5+m.phase)*0.25;
     } else if(playing&&!paused){
-      if(dist>0.95){
+      if(m.emerge>0){
+        m.emerge-=dt;
+        var ef=Math.max(0.01, 1-Math.max(0,m.emerge)/0.5);
+        m.group.scale.setScalar(m.fullScale*(0.2+0.8*ef));
+      } else if(dist>0.95){
         toPlayer.normalize();
         // separation
         for(var j=0;j<monsters.length;j++){
@@ -1213,9 +1462,17 @@ function step(dt){
         }
       }
     }
-    // animation
-    var bob = m.fly>0 ? Math.sin(t*0.9)*0.13 : Math.abs(Math.sin(t))*0.07;
-    m.group.position.y = m.baseY + bob;
+    // animation: grounded monsters keep their feet on the floor plane
+    // (only the body bobs); camera-mode monsters float and sway.
+    if(m.grounded && m.fly===0){
+      m.group.position.y = m.baseY;
+      if(!m.preview) m.parts.body.position.y = Math.abs(Math.sin(t))*0.045;
+    } else if(m.grounded){
+      m.group.position.y = m.baseY + Math.sin(t*0.9)*0.1;
+    } else {
+      m.group.position.y = m.baseY + Math.sin(t*0.7)*0.14;
+      m.parts.body.position.y = Math.sin(t*0.5)*0.05;
+    }
     m.parts.body.rotation.z = Math.sin(t*0.5)*0.05;
     m.parts.wings.forEach(function(w){ w.pivot.rotation.z = w.side*Math.sin(t*2.4)*0.75; });
     m.parts.arms.forEach(function(a){ a.pivot.rotation.x = Math.sin(t + (a.side>0?Math.PI:0))*0.55 - 0.5; });
@@ -1227,10 +1484,16 @@ function step(dt){
     // hp bar faces camera (compensate parent rotation)
     _inv.copy(m.group.quaternion).invert();
     m.parts.hpG.quaternion.copy(_inv).multiply(camera.quaternion);
-    // blob shadow stays on floor (local units, group is scaled)
-    m.parts.blob.position.y = (floorY - m.group.position.y)/m.group.scale.y + 0.015;
-    var blobScale = m.fly>0?0.8:1;
-    m.parts.blob.scale.setScalar(blobScale);
+    // blob shadow + contact ring stay on the floor plane
+    // (local units, group is scaled)
+    if(m.grounded){
+      var floorLocal=(floorY - m.group.position.y)/m.group.scale.y;
+      m.parts.blob.position.y = floorLocal + 0.015;
+      m.parts.ring.position.y = floorLocal + 0.02;
+      var blobScale = m.fly>0?0.8:1;
+      m.parts.blob.scale.setScalar(blobScale);
+      m.parts.ring.scale.setScalar(blobScale);
+    }
   }
 
   // particles & tracers
