@@ -248,7 +248,7 @@
     <div id="depthReadout">…</div>
     <div class="dpLegend"></div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v11</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v12</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -269,7 +269,7 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
     <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil para apuntar.</div>
@@ -296,7 +296,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -306,7 +306,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -345,8 +345,11 @@
    están en pantalla pero tapados por un mueble o una pared · v11
    enemigos nuevos tipo demonio/arácnido de la imagen: terrestres con
    patas articuladas, púas de hueso, 4 ojos rojos y mandíbula que
-   muerde, y voladores de la misma familia con alas de murciélago. */
-var GAME_VERSION = 'v11';
+   muerde, y voladores de la misma familia con alas de murciélago ·
+   v12 más pequeños en casa: terrestres un 30 % menos y voladores un
+   25 % menos (en interior tapaban media habitación); el bruto se
+   queda grande, que para eso es el jefe de la oleada. */
+var GAME_VERSION = 'v12';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -942,8 +945,8 @@ function box(w,h,d,color,x,y,z,ry){
    meshes carry userData.part ('eye' = double damage, as before). */
 var TYPES = {
   bruto:  { hp:5, speed:0.24, scale:1.30, score:150, dmg:14, fly:0,    color:0xb06ee8, flesh:0x3d1230, chitin:0x1c0a20 },
-  volador:{ hp:3, speed:0.34, scale:0.90,  score:120, dmg:10, fly:1.2,  color:0x2ee6a8, flesh:0x123c34, chitin:0x0a1e1c },
-  rapido: { hp:2, speed:0.38, scale:1.08, score:100, dmg:8,  fly:0,    color:0xff5a4e, flesh:0x4a1216, chitin:0x1e0e12 }
+  volador:{ hp:3, speed:0.34, scale:0.68,  score:120, dmg:10, fly:1.2,  color:0x2ee6a8, flesh:0x123c34, chitin:0x0a1e1c },
+  rapido: { hp:2, speed:0.38, scale:0.76, score:100, dmg:8,  fly:0,    color:0xff5a4e, flesh:0x4a1216, chitin:0x1e0e12 }
 };
 
 /* Deform a geometry with position-based noise so duplicated vertices
