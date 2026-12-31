@@ -193,7 +193,7 @@
     <button class="iconBtn" id="pauseBtn" aria-label="Pausar">❚❚</button>
   </div>
   <div id="modeChip">Demo 3D</div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v4</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v5</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -213,16 +213,16 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v4</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v5</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
     <p>Apunta con el centro de la pantalla, muévete por la habitación y dispara antes de que te alcancen. Cada oleada trae más, y más rápidos.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil (o arrastra en la demo) para apuntar con la mira central.</div>
       <div><b>2 · Dispara</b>Botón FUEGO, toque en pantalla o barra espaciadora. Los ojos hacen daño doble.</div>
-      <div><b>3 · Sobrevive</b>Las flechas rojas avisan de monstruos fuera de tu vista.</div>
+      <div><b>3 · Sobrevive</b>Las flechas rojas avisan de monstruos fuera de tu vista. Escóndete tras un mueble: te tapa y los frena.</div>
     </div>
     <button class="modeBtn primary" id="btnAR" disabled>
       <b>Entrar en AR (WebXR)</b>
-      <span>Primero apuntarás al suelo para fijar la arena en tu habitación real: los portales quedan anclados ahí y los monstruos salen caminando sobre tu suelo. Necesita Chrome en Android con ARCore.</span>
+      <span>Primero apuntarás al suelo para fijar la arena en tu habitación real: los portales quedan anclados ahí, los monstruos salen caminando sobre tu suelo y tus muebles los tapan y les cortan el paso. Necesita Chrome en Android con ARCore.</span>
     </button>
     <button class="modeBtn" id="btnCam">
       <b>Cámara sin anclaje</b>
@@ -240,7 +240,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v4</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v5</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -250,7 +250,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v4</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v5</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -272,8 +272,9 @@
    Bump this on every release (and the matching fallback text in the HTML)
    so the player can confirm which build is actually loaded:
    v1 prototipo · v2 corrección de sesión AR/cámara · v3 anclaje al suelo
-   con calibración y portales · v4 número de versión visible. */
-var GAME_VERSION = 'v4';
+   con calibración y portales · v4 número de versión visible · v5 los
+   muebles tapan y frenan a los monstruos (profundidad ARCore). */
+var GAME_VERSION = 'v5';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -339,10 +340,58 @@ scene.add(fill);
    at those world coordinates while the player walks around them, and
    monsters that emerge from the portals and walk on that floor plane.
    Camera mode has none of this: monsters float relative to the phone. */
+/* ---- Real-furniture occlusion (WebXR depth sensing) ----
+   ARCore's depth map is uploaded as a float texture (metres). Every
+   monster/effect material discards fragments that are farther than the
+   real surface at that pixel, so a sofa in front really hides the
+   monster behind it. The same depth data feeds the obstacle grid below,
+   so monsters also walk around furniture instead of through it.
+   Disabled (uniform 0) outside AR or when the phone gives no depth. */
+var depthOcclusion = {
+  enabled:    { value: 0 },
+  tex:        { value: null },
+  matrix:     { value: new THREE.Matrix4() },
+  flipY:      { value: 0 },
+  resolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+};
+function occludeMat(mat){
+  if(!mat || mat.userData._occl) return mat;
+  mat.userData._occl = true;
+  mat.onBeforeCompile = function(shader){
+    shader.uniforms.uDepthTex = depthOcclusion.tex;
+    shader.uniforms.uDepthMatrix = depthOcclusion.matrix;
+    shader.uniforms.uDepthEnabled = depthOcclusion.enabled;
+    shader.uniforms.uDepthFlipY = depthOcclusion.flipY;
+    shader.uniforms.uDepthResolution = depthOcclusion.resolution;
+    shader.vertexShader = 'varying float vOcclViewZ;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\n vOcclViewZ = -mvPosition.z;');
+    shader.fragmentShader = (
+      'uniform sampler2D uDepthTex; uniform mat4 uDepthMatrix;' +
+      'uniform float uDepthEnabled; uniform float uDepthFlipY;' +
+      'uniform vec2 uDepthResolution; varying float vOcclViewZ;\n'
+    ) + shader.fragmentShader.replace(
+      '#include <clipping_planes_fragment>',
+      '#include <clipping_planes_fragment>\n' +
+      'if(uDepthEnabled > 0.5){' +
+      '  vec2 normView = gl_FragCoord.xy / uDepthResolution;' +
+      '  if(uDepthFlipY < 0.5) normView.y = 1.0 - normView.y;' +
+      '  vec2 depthUV = (uDepthMatrix * vec4(normView, 0.0, 1.0)).xy;' +
+      '  if(uDepthFlipY > 0.5) depthUV.y = 1.0 - depthUV.y;' +
+      '  if(depthUV.x >= 0.0 && depthUV.x <= 1.0 && depthUV.y >= 0.0 && depthUV.y <= 1.0){' +
+      '    float realDepth = texture2D(uDepthTex, depthUV).r;' +
+      '    float bias = 0.07 + vOcclViewZ * 0.02;' +
+      '    if(realDepth > 0.15 && realDepth < 9.0 && realDepth < vOcclViewZ - bias) discard;' +
+      '  }' +
+      '}');
+  };
+  mat.customProgramCacheKey = function(){ return 'depth-occlusion-v5'; };
+  return mat;
+}
 function flatRing(inner, outer, color, opacity){
   var m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 48),
-    new THREE.MeshBasicMaterial({color:color, transparent:true, opacity:opacity,
-      depthWrite:false, side:THREE.DoubleSide}));
+    occludeMat(new THREE.MeshBasicMaterial({color:color, transparent:true, opacity:opacity,
+      depthWrite:false, side:THREE.DoubleSide})));
   m.rotation.x = -Math.PI/2; m.renderOrder = 3; m.visible = false;
   scene.add(m); return m;
 }
@@ -358,6 +407,76 @@ var arPhase = 'idle';            // idle | calibrating | locked
 var arHitSource = null, arHitState = 'idle';  // idle|pending|ready|unavailable
 var arAnchor = null, arHasDomOverlay = true, arRefSpaceType = 'local-floor';
 var arenaCenter = new THREE.Vector3(), portals = [];
+/* ---- Obstacles: furniture the monsters must walk around ----
+   In AR this is a grid learned live from ARCore depth points that sit
+   above the floor (sofa, table, shelf...). In the demo it is the virtual
+   furniture. Heights matter: the flying monster clears a coffee table
+   but not a sofa back. */
+var obstacleGrid = new Map();       // "ix,iz" -> {h, hits, last}
+var OBST_CELL = 0.15;
+var depthActive = false, centreDepth = 0, centreDepthAt = -10;
+var DEMO_OBSTACLES = [
+  {minX:-4.7, maxX:-2.1, minZ:-3.16, maxZ:-2.05, h:1.3},   // sofa
+  {minX:-4.0, maxX:-2.8, minZ:-1.66, maxZ:-1.04, h:0.46},  // coffee table
+  {minX:-0.92,maxX: 1.72,minZ:-4.38, maxZ:-3.9,  h:0.55},  // TV bench
+  {minX: 3.82,maxX: 4.98,minZ:-4.08, maxZ:-3.72, h:2.0},   // bookshelf
+  {minX:-5.28,maxX:-4.52,minZ: 3.02, maxZ: 3.78, h:1.1},   // plant
+  {minX: 4.58,maxX: 5.02,minZ: 2.68, maxZ: 3.12, h:1.7}    // floor lamp
+];
+function obstacleHeightAt(x, z, r){
+  var h = 0, i, o;
+  if(mode === 'demo' || mode === 'menu'){
+    for(i=0;i<DEMO_OBSTACLES.length;i++){ o = DEMO_OBSTACLES[i];
+      if(x+r > o.minX && x-r < o.maxX && z+r > o.minZ && z-r < o.maxZ && o.h > h) h = o.h; }
+  } else if(mode === 'ar'){
+    var ix0=Math.floor((x-r)/OBST_CELL), ix1=Math.floor((x+r)/OBST_CELL);
+    var iz0=Math.floor((z-r)/OBST_CELL), iz1=Math.floor((z+r)/OBST_CELL);
+    for(var ix=ix0; ix<=ix1; ix++) for(var iz=iz0; iz<=iz1; iz++){
+      var cell = obstacleGrid.get(ix+','+iz);
+      if(!cell || cell.hits < 2 || elapsed - cell.last > 45) continue;
+      var cx=(ix+0.5)*OBST_CELL, cz=(iz+0.5)*OBST_CELL;
+      if(Math.hypot(cx-x, cz-z) < r + OBST_CELL*0.6 && cell.h > h) h = cell.h;
+    }
+  }
+  return h;
+}
+function blockedFor(m, x, z, r){
+  return obstacleHeightAt(x, z, r == null ? (m.radius || 0.32) : r) > (m.clearance || 0);
+}
+/* Straight line monster->player free of furniture? Hiding behind the
+   sofa breaks this, so the monster has to come around. */
+function lineClear(m, from, to){
+  var dx = to.x-from.x, dz = to.z-from.z;
+  var dist = Math.hypot(dx, dz);
+  var steps = Math.max(1, Math.ceil(dist/0.12));
+  for(var i=1;i<steps;i++){
+    var t = i/steps;
+    if(t < 0.12 || t > 0.9) continue;
+    if(blockedFor(m, from.x+dx*t, from.z+dz*t, 0.14)) return false;
+  }
+  return true;
+}
+/* Nearest way out when a monster finds itself inside furniture
+   (e.g. a portal that turned out to be inside the sofa). */
+function escapeDirection(m){
+  if(m.escapeDir && elapsed < m.escapeUntil) return m.escapeDir;
+  var px=m.group.position.x, pz=m.group.position.z;
+  var toP = Math.atan2(playerPos.x-px, playerPos.z-pz);
+  var best=null, bestScore=1e9;
+  for(var r=0.3;r<=1.35;r+=0.15){
+    for(var a=0;a<16;a++){
+      var ang=a/16*Math.PI*2;
+      var x=px+Math.sin(ang)*r, z=pz+Math.cos(ang)*r;
+      if(blockedFor(m,x,z,0.24)) continue;
+      var dAng=Math.abs(((ang-toP+Math.PI*3)%(Math.PI*2))-Math.PI);
+      var score=r + dAng*0.25;
+      if(score<bestScore){ bestScore=score; best=new THREE.Vector3(Math.sin(ang),0,Math.cos(ang)); }
+    }
+    if(best) break;
+  }
+  m.escapeDir=best; m.escapeUntil=elapsed+0.6;
+  return best;
+}
 var floorHitPos = null, lastHitResult = null, hitStableFor = 0, calibTimer = 0, lockedAt = -10;
 function setModeChip(text, cls){
   var chip = $('modeChip'); chip.textContent = text; chip.className = cls || '';
@@ -472,7 +591,7 @@ var TYPES = {
   volador:{ hp:3, speed:0.62, scale:0.85, score:120, dmg:10, fly:1.15, color:0x1f8a70, belly:0x7fd8b8 },
   rapido: { hp:2, speed:0.95, scale:0.62, score:100, dmg:8,  fly:0,    color:0xb03a4b, belly:0xe08a94 }
 };
-function monsterMaterial(color){ return new THREE.MeshStandardMaterial({color:color, roughness:0.65, flatShading:true}); }
+function monsterMaterial(color){ return occludeMat(new THREE.MeshStandardMaterial({color:color, roughness:0.65, flatShading:true})); }
 
 function buildMonster(type){
   var T = TYPES[type];
@@ -480,7 +599,7 @@ function buildMonster(type){
   var body = new THREE.Group(); g.add(body);
   var skin = monsterMaterial(T.color), bellyM = monsterMaterial(T.belly);
   var dark = monsterMaterial(0x241a2e);
-  var eyeM = new THREE.MeshStandardMaterial({color:0xffd34d, emissive:0xffaa00, emissiveIntensity:1.6, roughness:0.3});
+  var eyeM = occludeMat(new THREE.MeshStandardMaterial({color:0xffd34d, emissive:0xffaa00, emissiveIntensity:1.6, roughness:0.3}));
   var parts = { wings:[], legs:[], arms:[], body:body };
 
   var torso = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), skin);
@@ -519,7 +638,7 @@ function buildMonster(type){
       shape.moveTo(0,0); shape.lineTo(0.55,0.28); shape.lineTo(0.72,0.02);
       shape.lineTo(0.5,-0.05); shape.lineTo(0.56,-0.3); shape.lineTo(0.28,-0.16); shape.lineTo(0,-0.22); shape.closePath();
       var wing = new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:0.02,bevelEnabled:false}),
-        new THREE.MeshStandardMaterial({color:0x14584a, roughness:0.7, flatShading:true, side:THREE.DoubleSide}));
+        occludeMat(new THREE.MeshStandardMaterial({color:0x14584a, roughness:0.7, flatShading:true, side:THREE.DoubleSide})));
       wing.position.set(s*0.28,0.88,-0.05); wing.scale.x=s; wing.castShadow=true;
       wing.userData.part='body';
       var pivot = new THREE.Group(); pivot.position.copy(wing.position);
@@ -576,22 +695,22 @@ function buildMonster(type){
   // soft blob shadow + contact ring on the floor plane (in AR this sits on
   // the real floor; hidden in camera mode, where monsters float)
   var blob = new THREE.Mesh(new THREE.CircleGeometry(0.42,24),
-    new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.42, depthWrite:false}));
+    occludeMat(new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.42, depthWrite:false})));
   blob.rotation.x=-Math.PI/2; blob.position.y=0.015; blob.renderOrder=1; g.add(blob);
   parts.blob = blob;
   var ring = new THREE.Mesh(new THREE.RingGeometry(0.4,0.47,36),
-    new THREE.MeshBasicMaterial({color:T.color, transparent:true, opacity:0.8,
-      depthWrite:false, side:THREE.DoubleSide}));
+    occludeMat(new THREE.MeshBasicMaterial({color:T.color, transparent:true, opacity:0.8,
+      depthWrite:false, side:THREE.DoubleSide})));
   ring.rotation.x=-Math.PI/2; ring.position.y=0.02; ring.renderOrder=2; g.add(ring);
   parts.ring = ring;
 
   // HP bar (billboarded in update)
   var hpG = new THREE.Group(); hpG.position.y = 1.52; g.add(hpG);
   var hpBg = new THREE.Mesh(new THREE.PlaneGeometry(0.52,0.07),
-    new THREE.MeshBasicMaterial({color:0x10151c, transparent:true, opacity:0.75, depthWrite:false}));
+    occludeMat(new THREE.MeshBasicMaterial({color:0x10151c, transparent:true, opacity:0.75, depthWrite:false})));
   hpBg.renderOrder=5; hpG.add(hpBg);
   var hpFg = new THREE.Mesh(new THREE.PlaneGeometry(0.48,0.045),
-    new THREE.MeshBasicMaterial({color:0xa6f750, depthWrite:false}));
+    occludeMat(new THREE.MeshBasicMaterial({color:0xa6f750, depthWrite:false})));
   hpFg.position.z=0.002; hpFg.renderOrder=6; hpG.add(hpFg);
   parts.hpG=hpG; parts.hpFg=hpFg;
 
@@ -696,10 +815,17 @@ function spawnMonster(preview){
   if(mode==='ar' && !preview && portals.length){
     /* AR: emerge from a portal fixed on the real floor. The portal does
        not move with the player, so walking around it shows real parallax. */
+    var clearance = T.fly>0 ? 0.8 : 0.12;
     var cands=portals.filter(function(p){
       var d=Math.hypot(p.x-playerPos.x, p.z-playerPos.z);
-      return d>1.3 && d<3.6;
+      /* never emerge from inside a sofa the depth map already knows */
+      return d>1.3 && d<3.6 && obstacleHeightAt(p.x,p.z,0.42) <= clearance;
     });
+    if(!cands.length){
+      cands=portals.filter(function(p){
+        return obstacleHeightAt(p.x,p.z,0.42) <= clearance;
+      });
+    }
     var portal=(cands.length?cands:portals)[Math.floor(Math.random()*(cands.length||portals.length))];
     px=portal.x; pz=portal.z; fromPortal=true;
   } else {
@@ -721,10 +847,22 @@ function spawnMonster(preview){
     /* AR/demo: feet on the floor plane. Camera: deliberately floating at
        chest height over the image, with no floor contact at all. */
     grounded: mode!=='cam',
+    radius: T.scale*0.36, clearance: T.fly>0 ? 0.8 : 0.12, avoidSide: 0,
     emerge: fromPortal ? 0.5 : 0, fullScale: T.scale,
     baseY: mode==='cam' ? 0.55 + T.fly*0.55 : floorY + T.fly
   };
   if(mode==='cam'){ m.parts.blob.visible=false; m.parts.ring.visible=false; }
+  /* Do not spawn inside known furniture: search a small ring for a
+     free spot (demo sofa, or a depth-mapped couch in AR). */
+  if(!fromPortal && mode!=='cam' && blockedFor(m, px, pz, 0.3)){
+    outer:
+    for(var rr=0.35; rr<=1.4; rr+=0.35){
+      for(var aa=0; aa<12; aa++){
+        var nx=px+Math.sin(aa/12*Math.PI*2)*rr, nz=pz+Math.cos(aa/12*Math.PI*2)*rr;
+        if(!blockedFor(m, nx, nz, 0.3)){ px=nx; pz=nz; break outer; }
+      }
+    }
+  }
   if(fromPortal) m.group.scale.setScalar(0.01);
   m.group.position.set(px, m.baseY, pz);
   m.group.traverse(function(o){ if(o.userData.isMonsterPart) o.userData.monster=m; });
@@ -769,9 +907,9 @@ function burst(pos, color, count, power){
     vels.push(new THREE.Vector3(Math.sin(ph)*Math.cos(th)*sp, Math.cos(ph)*sp+0.7, Math.sin(ph)*Math.sin(th)*sp));
   }
   geo.setAttribute('position', new THREE.BufferAttribute(posArr,3));
-  var pts=new THREE.Points(geo, new THREE.PointsMaterial({
+  var pts=new THREE.Points(geo, occludeMat(new THREE.PointsMaterial({
     size:0.09, map:spriteTex, color:color, transparent:true, depthWrite:false,
-    blending:THREE.AdditiveBlending }));
+    blending:THREE.AdditiveBlending })));
   pts.renderOrder=8;
   scene.add(pts);
   particles.push({pts:pts, vels:vels, life:0.65, max:0.65});
@@ -779,9 +917,9 @@ function burst(pos, color, count, power){
 function tracer(from, to, color){
   var dir=to.clone().sub(from), len=dir.length();
   var geo=new THREE.CylinderGeometry(0.008,0.008,len,6,1,true);
-  var mesh=new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+  var mesh=new THREE.Mesh(geo, occludeMat(new THREE.MeshBasicMaterial({
     color:color||0xffd34d, transparent:true, opacity:0.95,
-    blending:THREE.AdditiveBlending, depthWrite:false }));
+    blending:THREE.AdditiveBlending, depthWrite:false })));
   mesh.position.copy(from).add(to).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir.normalize());
   mesh.renderOrder=9;
@@ -790,6 +928,21 @@ function tracer(from, to, color){
 }
 
 /* ================= Shooting ================= */
+/* Distance to the first real/virtual furniture surface along the aim
+   ray: ARCore depth at screen centre in AR, the demo room meshes in the
+   demo. A monster behind that surface cannot be hit (or locked onto). */
+function shotBlockDistance(origin, dir){
+  if(mode==='ar'){
+    if(depthActive && elapsed-centreDepthAt<0.6 && centreDepth>0.25) return centreDepth;
+    return Infinity;
+  }
+  if(mode==='demo' || mode==='menu'){
+    raycaster.set(origin, dir);
+    var hits=raycaster.intersectObjects(room.children, false);
+    return hits.length ? hits[0].distance : Infinity;
+  }
+  return Infinity;
+}
 function shoot(){
   if(mode==='ar' && arPhase==='calibrating'){ confirmArena(); return; }
   if(elapsed-lockedAt<0.6) return;   // the tap that locked the arena is not a shot
@@ -806,12 +959,20 @@ function shoot(){
 
   var origin=new THREE.Vector3(), dir=new THREE.Vector3();
   camera.getWorldPosition(origin); camera.getWorldDirection(dir);
+  var blockDist=shotBlockDistance(origin, dir);
   raycaster.set(origin, dir);
   var targets=[];
   monsters.forEach(function(m){ if(!m.dead) m.group.traverse(function(o){ if(o.userData.isMonsterPart) targets.push(o); }); });
   var hits=raycaster.intersectObjects(targets,false);
   var muzzle=origin.clone().add(dir.clone().multiplyScalar(0.35)).add(new THREE.Vector3(0,-0.14,0));
-  if(hits.length){
+  if(hits.length && blockDist < hits[0].distance-0.08){
+    /* The shot hits the furniture hiding the monster, not the monster. */
+    var impact=origin.clone().add(dir.clone().multiplyScalar(blockDist));
+    tracer(muzzle, impact, 0xcfd8d2);
+    burst(impact, 0xcfd8d2, 10, 0.7);
+    tone(140,70,0.12,'triangle',0.14); noiseBurst(0.08,0.08,600);
+    floater(impact, '¡Mueble!', '#cfd8d2');
+  } else if(hits.length){
     var hit=hits[0], m=hit.object.userData.monster, part=hit.object.userData.part;
     tracer(muzzle, hit.point, part==='eye'?0xff8a3d:0xffd34d);
     burst(hit.point, part==='eye'?0xffaa00:0xa6f750, part==='eye'?18:11, 0.9);
@@ -819,7 +980,9 @@ function shoot(){
     var hm=$('hitmark'); hm.classList.add('show');
     setTimeout(function(){ hm.classList.remove('show'); }, 130);
   } else {
-    tracer(muzzle, origin.clone().add(dir.clone().multiplyScalar(14)), 0x9fd8c9);
+    var endDist = Math.min(14, blockDist===Infinity ? 14 : blockDist);
+    tracer(muzzle, origin.clone().add(dir.clone().multiplyScalar(endDist)), 0x9fd8c9);
+    if(blockDist<14) burst(origin.clone().add(dir.clone().multiplyScalar(blockDist)), 0xcfd8d2, 8, 0.6);
   }
   if(ammo===0) startReload();
   updateHUD();
@@ -831,7 +994,9 @@ function damageMonster(m, dmg, part, point){
   else SFX.hit();
   // knockback
   var away=m.group.position.clone().sub(playerPos); away.y=0;
-  if(away.lengthSq()>0.001){ away.normalize(); m.group.position.add(away.multiplyScalar(0.14)); }
+  if(away.lengthSq()>0.001){ away.normalize();
+    var kx=m.group.position.x+away.x*0.14, kz=m.group.position.z+away.z*0.14;
+    if(!blockedFor(m,kx,kz,0.22)){ m.group.position.x=kx; m.group.position.z=kz; } }
   var frac=Math.max(0,m.hp/m.maxHp);
   m.parts.hpFg.scale.x=Math.max(0.001,frac);
   m.parts.hpFg.position.x=-(1-frac)*0.24;
@@ -896,6 +1061,8 @@ function toMenu(){
   playing=false; paused=false; previewMode=true;
   xrReticle.visible=false;
   arPhase='idle'; portals=[]; hideARVisuals();
+  depthActive=false; depthOcclusion.enabled.value=0; centreDepth=0;
+  obstacleGrid.clear();
   $('fireBtn').textContent='FUEGO';
   setModeChip('Demo 3D','');
   stopCam(); endXR();
@@ -1062,8 +1229,12 @@ $('btnAR').addEventListener('click', function(){
      configuration is not supported"). Everything is optional and the
      attempts get simpler, ending in a bare session request. */
   var attempts = [
-    { optionalFeatures:['dom-overlay','hit-test','local-floor','local','anchors'],
-      domOverlay:{root:overlayEl} },
+    { optionalFeatures:['dom-overlay','hit-test','local-floor','local','anchors','depth-sensing'],
+      domOverlay:{root:overlayEl},
+      /* cpu-optimized: we need the depth values on CPU too, to learn
+         where the furniture is and steer monsters around it. */
+      depthSensing:{ usagePreference:['cpu-optimized'],
+                     dataFormatPreference:['float32','luminance-alpha'] } },
     { optionalFeatures:['local-floor','local'] },
     {}
   ];
@@ -1113,6 +1284,7 @@ function onXRSession(session){
     arHitSource=null; arHitState='idle';
     if(arAnchor && arAnchor.delete) try{ arAnchor.delete(); }catch(e){}
     arAnchor=null;
+    depthActive=false; depthOcclusion.enabled.value=0; centreDepth=0;
     $('btnAR').disabled = !xrSupported;
     if(mode==='ar'){ toMenu(); }
   });
@@ -1136,7 +1308,7 @@ function onXRSession(session){
     $('fireBtn').textContent='FIJAR';
     setModeChip('AR · buscando suelo…','ar');
     var hint=$('calibHint');
-    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos hasta que aparezca el anillo sobre tu suelo</small>';
+    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos, mirando también los muebles para que los reconozca</small>';
     hint.style.display='block';
     /* Hit-test source from the viewer (centre of screen). */
     if(granted.indexOf('hit-test')>=0 && session.requestHitTestSource){
@@ -1188,7 +1360,8 @@ function lockArena(center, hitResult, detected){
   floorReticle.visible=false; floorDot.visible=false;
   $('calibHint').style.display='none';
   $('fireBtn').textContent='FUEGO';
-  setModeChip(detected?'AR · anclado a tu suelo ✓':'AR · suelo estimado','ar');
+  setModeChip(depthActive?'AR · anclado · muebles ✓'
+              :(detected?'AR · anclado a tu suelo ✓':'AR · suelo estimado'),'ar');
   /* Real XR anchor on the detected floor point, when granted: ARCore
      keeps correcting its pose as tracking improves, and updateAR()
      shifts arena, portals and monsters by the same delta. */
@@ -1204,7 +1377,143 @@ function lockArena(center, hitResult, detected){
   setBanner(detected?'¡Arena anclada a tu suelo!':'Arena colocada (suelo estimado)',
     4200);
   $('banner').innerHTML=(detected?'¡Arena anclada a tu suelo!':'Arena colocada · suelo estimado')
-    +'<small>Los portales verdes quedan fijos en tu habitación: camina alrededor y saldrán de ahí</small>';
+    +'<small>'+(depthActive
+      ? 'Tus muebles tapan y frenan a los monstruos: escóndete tras el sofá y tendrán que rodearlo'
+      : 'Los portales verdes quedan fijos en tu habitación: camina alrededor y saldrán de ahí')
+    +'</small>';
+}
+/* ---- Depth sensing: occlusion texture + furniture learning ----
+   Converts each ARCore depth frame to metres, uploads it for the
+   occlusion shader, and marks obstacle-grid cells where real surfaces
+   rise above the floor. The vertical orientation convention is
+   self-calibrated against the known floor height over the first
+   frames (floor points must land on the floor), so a flipped
+   convention can never silently invert the occlusion. */
+var depthTexW=0, depthTexH=0, depthTexData=null, depthUnpack=null;
+var depthFlipY=null, depthFlipScore=[0,0], depthFrames=0, lastObstacleScan=0, lastGridClean=0;
+function depthToMetres(info){
+  var w=info.width, h=info.height, n=w*h;
+  if(w!==depthTexW || h!==depthTexH){
+    depthTexW=w; depthTexH=h; depthTexData=new Float32Array(n);
+    var tex=new THREE.DataTexture(depthTexData, w, h, THREE.RedFormat, THREE.FloatType);
+    tex.minFilter=THREE.NearestFilter; tex.magFilter=THREE.NearestFilter;
+    tex.generateMipmaps=false;
+    depthOcclusion.tex.value=tex;
+  }
+  var out=depthTexData, i, v;
+  var scale=(info.rawValueToMeters!=null)?info.rawValueToMeters:1;
+  var format=xrSession && xrSession.depthDataFormat;
+  if(format==='luminance-alpha' || (info.data && info.data.byteLength===n*2 && format!=='float32')){
+    var src=new Uint8Array(info.data);
+    if(!depthUnpack){
+      /* Pick the byte order/scale that yields plausible room depths. */
+      var combos=[[0,scale],[1,scale],[0,0.001],[1,0.001]], best=null, bestCount=-1;
+      combos.forEach(function(c){
+        var count=0;
+        for(var j=0;j<n;j+=37){
+          var raw=c[0] ? src[j*2+1]+src[j*2]*256 : src[j*2]+src[j*2+1]*256;
+          var d=raw*c[1];
+          if(d>0.2 && d<8) count++;
+        }
+        if(count>bestCount){ bestCount=count; best=c; }
+      });
+      depthUnpack=best;
+    }
+    var modeB=depthUnpack[0], sc=depthUnpack[1];
+    for(i=0;i<n;i++){
+      v=(modeB ? src[i*2+1]+src[i*2]*256 : src[i*2]+src[i*2+1]*256)*sc;
+      out[i]=(v>0.15 && v<9)?v:0;
+    }
+  } else {
+    var fsrc=new Float32Array(info.data);
+    for(i=0;i<n;i++){ v=fsrc[i]*scale; out[i]=(v>0.15 && v<9)?v:0; }
+  }
+  depthOcclusion.tex.value.needsUpdate=true;
+  return out;
+}
+var _depthInv=new THREE.Matrix4(), _depthPt=new THREE.Vector3();
+function processDepth(frame, refSpace){
+  if(!frame.getDepthInformation || !frame.getViewerPose) return;
+  var pose=null, info=null;
+  try{ pose=frame.getViewerPose(refSpace); }catch(e){}
+  if(!pose || !pose.views.length) return;
+  var view=pose.views[0];
+  try{ info=frame.getDepthInformation(view); }catch(e){}
+  if(!info || !info.data || !info.width) return;
+  var wasActive=depthActive;
+  depthActive=true; depthFrames++;
+  try{
+    var cd=info.getDepthInMeters(0.5,0.5);
+    if(cd>0.15 && cd<12){ centreDepth=cd; centreDepthAt=elapsed; }
+  }catch(e){}
+  var metres=depthToMetres(info);
+  var m=info.normDepthBufferFromNormView;
+  if(m){
+    if(m.toFloat32Array) depthOcclusion.matrix.value.fromArray(m.toFloat32Array());
+    else depthOcclusion.matrix.value.set(
+      m.m11,m.m12,m.m13,m.m14, m.m21,m.m22,m.m23,m.m24,
+      m.m31,m.m32,m.m33,m.m34, m.m41,m.m42,m.m43,m.m44);
+  }
+  renderer.getDrawingBufferSize(depthOcclusion.resolution.value);
+  var floorEst=(arPhase==='locked')?floorY
+    :((arRefSpaceType==='local-floor')?0:playerPos.y-1.45);
+  var tp=pose.transform.position, to=pose.transform.orientation;
+  var viewerPos=new THREE.Vector3(tp.x,tp.y,tp.z);
+  var viewerQ=new THREE.Quaternion(to.x,to.y,to.z,to.w);
+  var proj=view.projectionMatrix, p00=proj[0], p11=proj[5];
+  _depthInv.copy(depthOcclusion.matrix.value).invert();
+  var w=info.width, h=info.height;
+  var stepX=Math.max(1,Math.floor(w/56)), stepY=Math.max(1,Math.floor(h/42));
+  var scanObstacles = depthFlipY!==null && elapsed-lastObstacleScan>0.12;
+  if(scanObstacles) lastObstacleScan=elapsed;
+  for(var y=0;y<h;y+=stepY) for(var x=0;x<w;x+=stepX){
+    var d=metres[y*w+x];
+    if(!d) continue;
+    _depthPt.set((x+0.5)/w,(y+0.5)/h,0).applyMatrix4(_depthInv);
+    var nx=_depthPt.x, ny=_depthPt.y;
+    if(nx<0||nx>1||ny<0||ny>1) continue;
+    if(depthFlipY===null){
+      /* Score both vertical conventions: real floor points must land
+         on the floor, not on the ceiling. */
+      for(var hyp=0;hyp<2;hyp++){
+        var ndcY=hyp?2*ny-1:1-2*ny;
+        _depthPt.set((2*nx-1)*d/p00, ndcY*d/p11, -d)
+          .applyQuaternion(viewerQ).add(viewerPos);
+        if(Math.abs(_depthPt.y-floorEst)<0.2) depthFlipScore[hyp]+=2;
+        else if(_depthPt.y<floorEst-0.35 || _depthPt.y>floorEst+2.4) depthFlipScore[hyp]-=1;
+      }
+      continue;
+    }
+    if(!scanObstacles) break;
+    var ndcY2=depthFlipY?2*ny-1:1-2*ny;
+    _depthPt.set((2*nx-1)*d/p00, ndcY2*d/p11, -d)
+      .applyQuaternion(viewerQ).add(viewerPos);
+    var height=_depthPt.y-floorEst;
+    if(height<0.22 || height>1.5) continue;              // floor / walls above
+    var dx=_depthPt.x-playerPos.x, dz=_depthPt.z-playerPos.z;
+    var hd=Math.hypot(dx,dz);
+    if(hd<0.4 || hd>4.5) continue;                       // own body / too far
+    var key=Math.round(_depthPt.x/OBST_CELL)+','+Math.round(_depthPt.z/OBST_CELL);
+    var cell=obstacleGrid.get(key);
+    if(cell){ cell.h=Math.max(cell.h,height); cell.hits++; cell.last=elapsed; }
+    else obstacleGrid.set(key,{h:height,hits:1,last:elapsed});
+  }
+  if(depthFlipY===null){
+    var total=depthFlipScore[0]+depthFlipScore[1];
+    if((depthFrames>40 && total>60) || depthFrames>300){
+      depthFlipY=(depthFlipScore[1]>depthFlipScore[0])?1:0;
+      depthOcclusion.flipY.value=depthFlipY;
+    }
+  }
+  depthOcclusion.enabled.value=(depthFlipY!==null)?1:0;
+  if(!wasActive && arPhase==='locked')
+    setModeChip('AR · anclado · muebles ✓','ar');
+  if(elapsed-lastGridClean>5){
+    lastGridClean=elapsed;
+    obstacleGrid.forEach(function(cell,key){
+      if(elapsed-cell.last>45) obstacleGrid.delete(key);
+    });
+  }
 }
 /* Per-frame AR work: hit-test reticle while calibrating, anchor drift
    correction once locked. Called from step() with the XR frame. */
@@ -1214,6 +1523,7 @@ function updateAR(frame, dt){
   var refSpace=null;
   try{ refSpace=renderer.xr.getReferenceSpace(); }catch(e){}
   if(!refSpace) return;
+  processDepth(frame, refSpace);
   if(arPhase==='calibrating' && arHitSource){
     var results=[];
     try{ results=frame.getHitTestResults(arHitSource); }catch(e){}
@@ -1357,11 +1667,13 @@ function updateReticle(){
   if(!playing){ return; }
   var origin=new THREE.Vector3(), dir=new THREE.Vector3();
   camera.getWorldPosition(origin); camera.getWorldDirection(dir);
+  var blockDist=shotBlockDistance(origin, dir);
   raycaster.set(origin,dir);
   var targets=[];
   monsters.forEach(function(m){ if(!m.dead) m.group.traverse(function(o){ if(o.userData.isMonsterPart) targets.push(o); }); });
   var hits=raycaster.intersectObjects(targets,false);
-  $('reticle').classList.toggle('lock', hits.length>0);
+  $('reticle').classList.toggle('lock',
+    hits.length>0 && blockDist>=hits[0].distance-0.08);
 }
 
 /* ================= Main loop ================= */
@@ -1465,29 +1777,75 @@ function step(dt, frame){
         m.emerge-=dt;
         var ef=Math.max(0.01, 1-Math.max(0,m.emerge)/0.5);
         m.group.scale.setScalar(m.fullScale*(0.2+0.8*ef));
-      } else if(dist>0.95){
-        toPlayer.normalize();
-        // separation
-        for(var j=0;j<monsters.length;j++){
-          if(j===i||monsters[j].dead) continue;
-          var d=m.group.position.clone().sub(monsters[j].group.position); d.y=0;
-          var dl=d.length();
-          if(dl>0.001&&dl<0.85) toPlayer.add(d.normalize().multiplyScalar((0.85-dl)*0.9));
-        }
-        toPlayer.normalize();
-        m.group.position.addScaledVector(toPlayer, m.speed*dt);
-        if(mode==='demo'){
-          m.group.position.x=Math.max(-5.1,Math.min(5.1,m.group.position.x));
-          m.group.position.z=Math.max(-4.1,Math.min(4.1,m.group.position.z));
-        }
-      } else {
+      } else if(dist<=0.95 && lineClear(m, m.group.position, playerPos)){
+        /* In reach AND nothing between us: hiding behind furniture
+           breaks line of sight, so no damage through the sofa. */
         m.attackCd-=dt;
         m.parts.body.position.z=Math.sin(Math.min(1,(0.9-Math.max(0,m.attackCd))/0.9)*Math.PI)*0.22;
         if(m.attackCd<=0){
           m.attackCd=0.95;
           hurtPlayer(m.dmg, m.group.position);
           var back=m.group.position.clone().sub(playerPos); back.y=0; back.normalize();
-          m.group.position.addScaledVector(back,0.55);
+          var bx=m.group.position.x+back.x*0.55, bz=m.group.position.z+back.z*0.55;
+          if(!blockedFor(m,bx,bz,0.22)){ m.group.position.x=bx; m.group.position.z=bz; }
+        }
+      } else {
+        /* Steer around furniture: probe candidate headings (preferring
+           the side already chosen, so it commits to going around one
+           end of the sofa instead of dithering in front of it). */
+        var desired=Math.atan2(toPlayer.x,toPlayer.z);
+        var px=m.group.position.x, pz=m.group.position.z;
+        var chosen=null;
+        if(blockedFor(m,px,pz,0.22)){
+          chosen=escapeDirection(m);
+        } else {
+          var side=m.avoidSide||1;
+          var offsets=[0, side*0.55,-side*0.55, side*1.1,-side*1.1,
+                       side*1.75,-side*1.75, side*2.5,-side*2.5];
+          for(var oi=0;oi<offsets.length;oi++){
+            var ang=desired+offsets[oi];
+            var dirX=Math.sin(ang), dirZ=Math.cos(ang);
+            var probeD=0.42+m.radius;
+            var qx=px+dirX*probeD, qz=pz+dirZ*probeD;
+            if(blockedFor(m,qx,qz,m.radius*0.85)) continue;
+            if(!lineClear(m,m.group.position,{x:qx,z:qz})) continue;
+            chosen=new THREE.Vector3(dirX,0,dirZ);
+            m.avoidSide=(offsets[oi]===0)?0:(offsets[oi]>0?1:-1);
+            break;
+          }
+        }
+        if(!chosen){
+          /* Boxed in by furniture: prowl sideways along it, looking
+             for the gap, instead of walking through. */
+          if(!m.avoidSide) m.avoidSide=(m.phase>Math.PI)?1:-1;
+          var tang=desired+m.avoidSide*Math.PI/2;
+          var tx=px+Math.sin(tang)*0.5, tz=pz+Math.cos(tang)*0.5;
+          if(!blockedFor(m,tx,tz,m.radius*0.85))
+            chosen=new THREE.Vector3(Math.sin(tang),0,Math.cos(tang));
+          else m.avoidSide=-m.avoidSide;
+        }
+        if(chosen){
+          // separation from other monsters, without shoving into furniture
+          for(var j=0;j<monsters.length;j++){
+            if(j===i||monsters[j].dead) continue;
+            var d=m.group.position.clone().sub(monsters[j].group.position); d.y=0;
+            var dl=d.length();
+            if(dl>0.001&&dl<0.85) chosen.add(d.normalize().multiplyScalar((0.85-dl)*0.7));
+          }
+          chosen.normalize();
+          var prevX=px, prevZ=pz, wasBlocked=blockedFor(m,px,pz,0.22);
+          m.group.position.x+=chosen.x*m.speed*dt;
+          m.group.position.z+=chosen.z*m.speed*dt;
+          if(mode==='demo'){
+            m.group.position.x=Math.max(-5.1,Math.min(5.1,m.group.position.x));
+            m.group.position.z=Math.max(-4.1,Math.min(4.1,m.group.position.z));
+          }
+          if(!wasBlocked && blockedFor(m,m.group.position.x,m.group.position.z,0.22)){
+            /* Slide along the furniture edge rather than entering it. */
+            if(!blockedFor(m,m.group.position.x,prevZ,0.22)) m.group.position.z=prevZ;
+            else if(!blockedFor(m,prevX,m.group.position.z,0.22)) m.group.position.x=prevX;
+            else { m.group.position.x=prevX; m.group.position.z=prevZ; }
+          }
         }
       }
     }
