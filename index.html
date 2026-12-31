@@ -248,7 +248,7 @@
     <div id="depthReadout">…</div>
     <div class="dpLegend"></div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v10</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v11</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -269,7 +269,7 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
     <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil para apuntar.</div>
@@ -296,7 +296,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -306,7 +306,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v11</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -342,8 +342,11 @@
    quietos: recuerdan dónde te vieron, buscan rutas (A*) alrededor de
    los muebles y si pasa mucho tiempo te huelen; la flecha de enemigo
    no visible lleva la distancia en metros y también marca a los que
-   están en pantalla pero tapados por un mueble o una pared. */
-var GAME_VERSION = 'v10';
+   están en pantalla pero tapados por un mueble o una pared · v11
+   enemigos nuevos tipo demonio/arácnido de la imagen: terrestres con
+   patas articuladas, púas de hueso, 4 ojos rojos y mandíbula que
+   muerde, y voladores de la misma familia con alas de murciélago. */
+var GAME_VERSION = 'v11';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -929,138 +932,345 @@ function box(w,h,d,color,x,y,z,ry){
   scene.fog = new THREE.Fog(0x1a242e, 9, 22);
 })();
 
-/* ================= Monsters ================= */
+/* ================= Monsters =================
+   v11: demonio/arácnido low-poly procedural (createHorrorCreature,
+   adaptado del código aportado por Sergio y de su imagen de
+   referencia). Terrestres: «rapido» (rojo carne) y «bruto» (más
+   grande, granate); «volador»: misma familia con alas de murciélago,
+   patas colgantes y cola con aguijón. Every material goes through
+   occludeMat, so real furniture still hides them in AR, and hittable
+   meshes carry userData.part ('eye' = double damage, as before). */
 var TYPES = {
-  bruto:  { hp:5, speed:0.24, scale:1.25, score:150, dmg:14, fly:0,    color:0x6b3fa0, belly:0x9a72c9 },
-  volador:{ hp:3, speed:0.34, scale:0.85, score:120, dmg:10, fly:1.15, color:0x1f8a70, belly:0x7fd8b8 },
-  rapido: { hp:2, speed:0.38, scale:0.62, score:100, dmg:8,  fly:0,    color:0xb03a4b, belly:0xe08a94 }
+  bruto:  { hp:5, speed:0.24, scale:1.30, score:150, dmg:14, fly:0,    color:0xb06ee8, flesh:0x3d1230, chitin:0x1c0a20 },
+  volador:{ hp:3, speed:0.34, scale:0.90,  score:120, dmg:10, fly:1.2,  color:0x2ee6a8, flesh:0x123c34, chitin:0x0a1e1c },
+  rapido: { hp:2, speed:0.38, scale:1.08, score:100, dmg:8,  fly:0,    color:0xff5a4e, flesh:0x4a1216, chitin:0x1e0e12 }
 };
-function monsterMaterial(color){ return occludeMat(new THREE.MeshStandardMaterial({color:color, roughness:0.65, flatShading:true})); }
 
-function buildMonster(type){
-  var T = TYPES[type];
-  var g = new THREE.Group();
-  var body = new THREE.Group(); g.add(body);
-  var skin = monsterMaterial(T.color), bellyM = monsterMaterial(T.belly);
-  var dark = monsterMaterial(0x241a2e);
-  var eyeM = occludeMat(new THREE.MeshStandardMaterial({color:0xffd34d, emissive:0xffaa00, emissiveIntensity:1.6, roughness:0.3}));
-  var parts = { wings:[], legs:[], arms:[], body:body };
+/* Deform a geometry with position-based noise so duplicated vertices
+   move together (no cracks) and the silhouette stops looking cuddly. */
+function deformGeometry(geometry, intensity, seed){
+  var pos = geometry.attributes.position;
+  for(var i=0;i<pos.count;i++){
+    var x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
+    var n=Math.sin(x*7.3+seed)*Math.cos(y*6.1+seed)*Math.sin(z*8.2+seed);
+    pos.setXYZ(i, x+n*intensity, y+n*intensity, z+n*intensity);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+/* Shared geometries: one set for every monster, scaled per mesh. */
+var _horrorGeo=null;
+function horrorGeos(){
+  if(_horrorGeo) return _horrorGeo;
+  var wing=new THREE.Shape();
+  wing.moveTo(0,0.08);
+  wing.lineTo(0.34,0.34); wing.lineTo(0.62,0.42); wing.lineTo(0.88,0.30);
+  wing.lineTo(0.70,0.10); wing.lineTo(0.78,-0.16); wing.lineTo(0.52,-0.06);
+  wing.lineTo(0.46,-0.30); wing.lineTo(0.24,-0.14); wing.lineTo(0,-0.20);
+  wing.closePath();
+  _horrorGeo={
+    torso: deformGeometry(new THREE.IcosahedronGeometry(0.42,1),0.06,2.1),
+    head:  deformGeometry(new THREE.IcosahedronGeometry(0.24,1),0.04,5.4),
+    spike: new THREE.ConeGeometry(0.055,0.28,5),
+    cone:  new THREE.ConeGeometry(1,1,5),
+    limb:  new THREE.CylinderGeometry(0.5,1,1,5),
+    joint: new THREE.IcosahedronGeometry(1,0),
+    eyeMain:  new THREE.OctahedronGeometry(0.042,0),
+    eyeSmall: new THREE.OctahedronGeometry(0.024,0),
+    mouth: new THREE.BoxGeometry(0.27,0.15,0.13),
+    brow:  new THREE.BoxGeometry(0.14,0.035,0.06),
+    jaw:   new THREE.SphereGeometry(0.16,10,8),
+    plate: new THREE.IcosahedronGeometry(0.3,0),
+    wing:  new THREE.ShapeGeometry(wing)
+  };
+  return _horrorGeo;
+}
+/* Tapered limb segment from a to b (thick at a, thin at b). */
+function limbBetween(a,b,r,mat,part){
+  var G=horrorGeos();
+  var dir=new THREE.Vector3().subVectors(b,a), len=dir.length();
+  var mesh=new THREE.Mesh(G.limb,mat);
+  mesh.scale.set(r,len,r);
+  mesh.position.copy(a).addScaledVector(dir,0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());
+  if(part) mesh.userData.part=part;
+  return mesh;
+}
+/* Cone (spike / claw / fang / tooth) rooted at pos, pointing along dir. */
+function spikeAt(pos,dir,len,r,mat,part){
+  var G=horrorGeos();
+  var d=dir.clone().normalize();
+  var mesh=new THREE.Mesh(G.cone,mat);
+  mesh.scale.set(r,len,r);
+  mesh.position.copy(pos).addScaledVector(d,len/2);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d);
+  if(part) mesh.userData.part=part;
+  return mesh;
+}
+function jointAt(pos,r,mat){
+  var mesh=new THREE.Mesh(horrorGeos().joint,mat);
+  mesh.scale.setScalar(r); mesh.position.copy(pos);
+  return mesh;
+}
+function V(x,y,z){ return new THREE.Vector3(x,y,z); }
 
-  var torso = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), skin);
-  torso.scale.set(1, 1.12, 0.92); torso.position.y = 0.62; torso.castShadow=true;
-  torso.userData.part='body'; body.add(torso);
-  var belly = new THREE.Mesh(new THREE.SphereGeometry(0.26, 18, 14), bellyM);
-  belly.scale.set(0.92,1.05,0.62); belly.position.set(0,0.56,0.17); belly.userData.part='body'; body.add(belly);
+function createHorrorCreature(type){
+  var T=TYPES[type], G=horrorGeos(), flyer=(type==='volador');
+  /* Materiales del código aportado: carne húmeda, quitina, hueso y
+     ojos emisivos. Un leve resplandor propio en la carne para que la
+     silueta se lea en AR sin perder el aspecto oscuro. */
+  var flesh=occludeMat(new THREE.MeshStandardMaterial({
+    color:T.flesh, roughness:0.32, metalness:0.12, flatShading:true,
+    emissive:0x20060a, emissiveIntensity:0.5 }));
+  flesh.userData.baseEmissive=0x20060a;
+  flesh.userData.baseEmissiveIntensity=0.5;
+  var chitin=occludeMat(new THREE.MeshStandardMaterial({
+    color:T.chitin, roughness:0.25, metalness:0.2, flatShading:true }));
+  var bone=occludeMat(new THREE.MeshStandardMaterial({
+    color:0x9a8f7a, roughness:0.55, metalness:0.05, flatShading:true }));
+  var eyeMat=occludeMat(new THREE.MeshStandardMaterial({
+    color:0xff2200, emissive:0xff1100, emissiveIntensity:2.5, roughness:0.1 }));
+  var mouthMat=occludeMat(new THREE.MeshBasicMaterial({ color:0x050203 }));
+  var membrane=occludeMat(new THREE.MeshStandardMaterial({
+    color:0x1d2b26, roughness:0.6, metalness:0.05, flatShading:true,
+    side:THREE.DoubleSide }));
 
-  // head merged on top-front: jaw, teeth, eyes, horns/ears
-  var head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), skin);
-  head.scale.set(1.08,0.92,0.95); head.position.set(0,1.08,0.05); head.castShadow=true;
-  head.userData.part='head'; body.add(head);
-  var jaw = new THREE.Mesh(new THREE.SphereGeometry(0.17,16,12), bellyM);
-  jaw.scale.set(1.05,0.55,0.9); jaw.position.set(0,0.93,0.14); jaw.userData.part='head'; body.add(jaw);
-  var toothM = monsterMaterial(0xf5efdd);
-  for(var ti=-2; ti<=2; ti++){
-    var tooth = new THREE.Mesh(new THREE.ConeGeometry(0.028,0.09,6), toothM);
-    tooth.position.set(ti*0.07, 0.985, 0.27); tooth.rotation.x = Math.PI; body.add(tooth);
-    var tooth2 = new THREE.Mesh(new THREE.ConeGeometry(0.024,0.07,6), toothM);
-    tooth2.position.set(ti*0.07+0.035, 0.915, 0.26); body.add(tooth2);
+  var creature=new THREE.Group();
+  var parts={ wings:[], legs:[], arms:[], body:creature };
+  if(flyer) creature.rotation.x=0.16;   /* nose-down hunting posture */
+
+  /* Torso encorvado y deformado, inclinado hacia adelante. */
+  var torso=new THREE.Mesh(G.torso,flesh);
+  torso.scale.set(0.9,0.8,1.25);
+  torso.position.set(0,0.45,0);
+  torso.rotation.x=0.25;
+  torso.castShadow=true;
+  torso.userData.part='body';
+  creature.add(torso);
+  /* 9 púas dorsales de hueso, asimétricas, mayores en el centro. */
+  for(var i=0;i<9;i++){
+    var spike=new THREE.Mesh(G.spike,bone);
+    var tt=i/8, zOff=0.35-tt*0.78, xJit=(i%2===0?1:-1)*0.07;
+    spike.scale.setScalar(0.65+Math.sin(tt*Math.PI)*0.75);
+    spike.position.set(xJit,0.32-Math.abs(tt-0.5)*0.12,zOff);
+    spike.rotation.x=-0.55-tt*0.4;
+    spike.rotation.z=-xJit*3;
+    torso.add(spike);
+  }
+  /* Placa pectoral de quitina bajo la cabeza. */
+  var plate=new THREE.Mesh(G.plate,chitin);
+  plate.scale.set(0.78,0.55,0.38);
+  plate.position.set(0,0.33,0.33);
+  plate.rotation.x=0.5;
+  plate.userData.part='body';
+  creature.add(plate);
+
+  /* Cabeza hundida: cuernos hacia atrás, 4 ojos, boca con dientes. */
+  var headGroup=new THREE.Group();
+  headGroup.position.set(0,0.50,0.46);
+  creature.add(headGroup);
+  var head=new THREE.Mesh(G.head,flesh);
+  head.scale.set(1.05,0.85,1.0);
+  head.castShadow=true;
+  head.userData.part='head';
+  headGroup.add(head);
+  [-1,1].forEach(function(s){
+    headGroup.add(spikeAt(V(s*0.14,0.14,-0.02),V(s*0.35,0.55,-0.75),0.37,0.05,bone));
+    headGroup.add(spikeAt(V(s*0.20,-0.02,0.02),V(s*0.8,0.1,-0.55),0.24,0.035,bone));
+    var brow=new THREE.Mesh(G.brow,chitin);
+    brow.position.set(s*0.09,0.105,0.20);
+    brow.rotation.z=s*0.45; brow.rotation.y=s*0.25;
+    headGroup.add(brow);
+  });
+  [[-0.08,0.04,0.215,1],[0.08,0.04,0.215,1],
+   [-0.13,0.11,0.185,0],[0.13,0.11,0.185,0]].forEach(function(e){
+    var eye=new THREE.Mesh(e[3]?G.eyeMain:G.eyeSmall,eyeMat);
+    eye.position.set(e[0],e[1],e[2]);
+    eye.userData.part='eye';
+    headGroup.add(eye);
+  });
+  var mouth=new THREE.Mesh(G.mouth,mouthMat);
+  mouth.position.set(0,-0.09,0.16);
+  mouth.userData.part='head';
+  headGroup.add(mouth);
+  /* Dientes superiores irregulares + colmillos largos de las esquinas. */
+  for(var ti=0;ti<5;ti++){
+    headGroup.add(spikeAt(V(-0.10+ti*0.05,-0.045,0.23),
+      V((ti-2)*0.08,-1,0.12),0.075+(ti%2)*0.03,0.017,bone));
   }
   [-1,1].forEach(function(s){
-    var eye = new THREE.Mesh(new THREE.SphereGeometry(0.052,14,12), eyeM);
-    eye.position.set(s*0.105, 1.14, 0.24); eye.userData.part='eye'; body.add(eye);
-    var pupil = new THREE.Mesh(new THREE.SphereGeometry(0.022,10,8), dark);
-    pupil.position.set(s*0.105, 1.14, 0.285); pupil.userData.part='eye'; body.add(pupil);
-    var brow = new THREE.Mesh(new THREE.BoxGeometry(0.13,0.035,0.05), dark);
-    brow.position.set(s*0.105, 1.225, 0.235); brow.rotation.z = -s*0.45; body.add(brow);
+    headGroup.add(spikeAt(V(s*0.125,-0.05,0.22),V(s*0.12,-1,0.1),0.18,0.026,bone));
   });
-  if(type==='volador'){
-    [-1,1].forEach(function(s){
-      var ear = new THREE.Mesh(new THREE.ConeGeometry(0.07,0.3,8), skin);
-      ear.position.set(s*0.17,1.36,0.0); ear.rotation.z=-s*0.35; ear.castShadow=true; body.add(ear);
-      // wing: shaped flat geometry
-      var shape = new THREE.Shape();
-      shape.moveTo(0,0); shape.lineTo(0.55,0.28); shape.lineTo(0.72,0.02);
-      shape.lineTo(0.5,-0.05); shape.lineTo(0.56,-0.3); shape.lineTo(0.28,-0.16); shape.lineTo(0,-0.22); shape.closePath();
-      var wing = new THREE.Mesh(new THREE.ExtrudeGeometry(shape,{depth:0.02,bevelEnabled:false}),
-        occludeMat(new THREE.MeshStandardMaterial({color:0x14584a, roughness:0.7, flatShading:true, side:THREE.DoubleSide})));
-      wing.position.set(s*0.28,0.88,-0.05); wing.scale.x=s; wing.castShadow=true;
-      wing.userData.part='body';
-      var pivot = new THREE.Group(); pivot.position.copy(wing.position);
-      wing.position.set(0,0,0); pivot.add(wing); body.add(pivot);
-      parts.wings.push({pivot:pivot, side:s});
-    });
-    // dangling feet
-    [-1,1].forEach(function(s){
-      var foot = new THREE.Mesh(new THREE.ConeGeometry(0.06,0.2,8), dark);
-      foot.position.set(s*0.13,0.16,0.02); foot.rotation.x=Math.PI; body.add(foot);
-    });
-  } else {
-    [-1,1].forEach(function(s){
-      var horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, type==='bruto'?0.34:0.2, 8), toothM);
-      horn.position.set(s*0.19,1.3,-0.02); horn.rotation.z=-s*0.55; horn.castShadow=true; body.add(horn);
-    });
-    // back spikes
-    for(var sp=0; sp<3; sp++){
-      var spike = new THREE.Mesh(new THREE.ConeGeometry(0.055,0.2,7), dark);
-      spike.position.set(0, 0.95-sp*0.26, -0.3+sp*0.03); spike.rotation.x=-0.5; body.add(spike);
-    }
-    // arms with claws
-    [-1,1].forEach(function(s){
-      var armPivot = new THREE.Group(); armPivot.position.set(s*0.34,0.82,0.02); body.add(armPivot);
-      var arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.055,0.52,10), skin);
-      arm.position.set(s*0.1,-0.24,0.03); arm.rotation.z=s*0.35; arm.castShadow=true;
-      arm.userData.part='body'; armPivot.add(arm);
-      for(var cl=0;cl<3;cl++){
-        var claw = new THREE.Mesh(new THREE.ConeGeometry(0.022,0.11,6), toothM);
-        claw.position.set(s*0.2+(cl-1)*0.05,-0.52,0.08); claw.rotation.x=2.6; armPivot.add(claw);
-      }
-      parts.arms.push({pivot:armPivot, side:s});
-    });
-    // legs / spider legs for rapido
-    if(type==='rapido'){
-      for(var li=0; li<3; li++) [-1,1].forEach(function(s){
-        var legPivot = new THREE.Group(); legPivot.position.set(s*0.26,0.42,0.16-li*0.17); body.add(legPivot);
-        var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.032,0.02,0.55,7), dark);
-        leg.position.set(s*0.2,-0.18,0); leg.rotation.z=s*0.85; leg.castShadow=true;
-        leg.userData.part='body'; legPivot.add(leg);
-        parts.legs.push({pivot:legPivot, side:s, idx:li});
-      });
-    } else {
-      [-1,1].forEach(function(s){
-        var legPivot = new THREE.Group(); legPivot.position.set(s*0.16,0.34,0); body.add(legPivot);
-        var leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.085,0.36,10), skin);
-        leg.position.y=-0.17; leg.castShadow=true; leg.userData.part='body'; legPivot.add(leg);
-        var foot = new THREE.Mesh(new THREE.SphereGeometry(0.11,12,10), dark);
-        foot.scale.set(1,0.55,1.35); foot.position.set(0,-0.34,0.05); legPivot.add(foot);
-        parts.legs.push({pivot:legPivot, side:s, idx:s});
-      });
-    }
+  /* Mandíbula articulada: se abre y muerde al acercarse. */
+  var jawGroup=new THREE.Group();
+  jawGroup.position.set(0,-0.15,0.03);
+  headGroup.add(jawGroup);
+  var jaw=new THREE.Mesh(G.jaw,flesh);
+  jaw.scale.set(1.15,0.45,1.15);
+  jaw.position.set(0,-0.035,0.12);
+  jaw.userData.part='head';
+  jawGroup.add(jaw);
+  for(var tj=0;tj<5;tj++){
+    jawGroup.add(spikeAt(V(-0.10+tj*0.05,0.01,0.21),
+      V((tj-2)*0.08,1,0.1),0.06+(tj%2)*0.025,0.015,bone));
   }
+  [-1,1].forEach(function(s){
+    jawGroup.add(spikeAt(V(s*0.125,0.01,0.20),V(s*0.1,1,0.08),0.13,0.022,bone));
+  });
+  jawGroup.add(spikeAt(V(0,-0.09,0.16),V(0,-0.8,0.45),0.14,0.024,bone));
+
+  /* Brazos delanteros con 3 garras curvas; en tierra apoyan en el
+     suelo (nudillos), en el volador quedan listos para agarrar. */
+  [-1,1].forEach(function(s){
+    var shoulder=new THREE.Group();
+    shoulder.position.set(s*0.34,0.52,0.24);
+    var elbow=flyer?V(s*0.28,-0.10,0.16):V(s*0.30,-0.16,0.08);
+    var wrist=flyer?V(s*0.30,-0.32,0.42):V(s*0.33,-0.34,0.36);
+    shoulder.add(limbBetween(V(0,0,0),elbow,0.064,flesh,'body'));
+    shoulder.add(jointAt(elbow,0.056,chitin));
+    shoulder.add(spikeAt(elbow,V(s*0.4,0.35,-0.8),0.17,0.026,bone));
+    shoulder.add(limbBetween(elbow,wrist,0.046,chitin,'body'));
+    shoulder.add(jointAt(wrist,0.042,chitin));
+    for(var c=-1;c<=1;c++){
+      shoulder.add(spikeAt(V(wrist.x+c*0.045,wrist.y,wrist.z),
+        V(c*0.3+(s*0.08),-0.78,0.62),0.23,0.024,bone));
+    }
+    creature.add(shoulder);
+    parts.arms.push({ pivot:shoulder, side:s });
+  });
+
+  if(flyer){
+    /* Alas de murciélago: membrana con dedos de quitina y garra. */
+    [-1,1].forEach(function(s){
+      var pivot=new THREE.Group();
+      pivot.position.set(s*0.26,0.62,-0.08);
+      var wingMesh=new THREE.Mesh(G.wing,membrane);
+      wingMesh.scale.x=s;
+      wingMesh.userData.part='body';
+      pivot.add(wingMesh);
+      pivot.add(limbBetween(V(0,0,0.012),V(s*0.88,0.30,0.012),0.024,chitin));
+      pivot.add(limbBetween(V(s*0.34,0.34,0.012),V(s*0.70,-0.14,0.012),0.014,chitin));
+      pivot.add(limbBetween(V(s*0.34,0.34,0.012),V(s*0.46,-0.28,0.012),0.014,chitin));
+      pivot.add(spikeAt(V(s*0.34,0.34,0.012),V(s*0.25,0.9,0.15),0.15,0.02,bone));
+      pivot.add(spikeAt(V(s*0.88,0.30,0.012),V(s*0.55,0.45,0),0.14,0.018,bone));
+      pivot.add(jointAt(V(0,0,0),0.06,flesh));
+      creature.add(pivot);
+      parts.wings.push({ pivot:pivot, side:s });
+    });
+    /* Patas colgantes con garras + cola con aguijón de hueso. */
+    [-1,1].forEach(function(s){
+      var hip=new THREE.Group();
+      hip.position.set(s*0.18,0.34,-0.05);
+      var knee=V(s*0.17,-0.24,0.10), foot=V(s*0.21,-0.50,0.0);
+      hip.add(limbBetween(V(0,0,0),knee,0.045,flesh,'body'));
+      hip.add(jointAt(knee,0.048,chitin));
+      hip.add(limbBetween(knee,foot,0.034,chitin,'body'));
+      for(var c=-1;c<=1;c+=2){
+        hip.add(spikeAt(foot,V(c*0.25,-0.85,0.4),0.15,0.02,bone));
+      }
+      creature.add(hip);
+      parts.legs.push({ pivot:hip, side:s, idx:s, phase:(s>0?2.2:0) });
+    });
+    creature.add(limbBetween(V(0,0.42,-0.45),V(0,0.30,-0.85),0.052,chitin,'body'));
+    creature.add(limbBetween(V(0,0.30,-0.85),V(0,0.17,-1.08),0.036,chitin,'body'));
+    creature.add(spikeAt(V(0,0.17,-1.08),V(0,-0.45,-0.85),0.27,0.036,bone));
+  } else {
+    /* 2 pares de patas arácnidas articuladas (fémur + tibia). */
+    [-1,1].forEach(function(s){
+      [0.04,-0.28].forEach(function(zPos,rowIdx){
+        var hip=new THREE.Group();
+        hip.position.set(s*0.27,0.44,zPos);
+        var spread=rowIdx===0?0.10:-0.12;
+        var knee=V(s*0.31,0.17,spread), foot=V(s*0.47,-0.44,spread*1.9);
+        hip.add(limbBetween(V(0,0,0),knee,0.044,chitin,'body'));
+        hip.add(jointAt(knee,0.052,chitin));
+        hip.add(spikeAt(knee,V(s*0.3,0.75,-0.35),0.15,0.024,bone));
+        hip.add(limbBetween(knee,foot,0.034,chitin,'body'));
+        hip.add(spikeAt(foot,V(s*0.3,0.02,spread*1.6),0.15,0.02,bone));
+        creature.add(hip);
+        parts.legs.push({ pivot:hip, side:s, idx:rowIdx,
+          phase:rowIdx*1.9+(s>0?2.4:0) });
+      });
+    });
+  }
+
+  /* Animación errática: respiración tensa, tics de cabeza, balanceo
+     de brazos y patas desfasadas; olfatea con la cabeza baja y muerde
+     cuando te tiene cerca. m = estado del monstruo en el juego. */
+  var walkFreq=(type==='rapido'?7.5:(type==='bruto'?5.2:4.2));
+  parts.update=function(time,m,dt){
+    var preview=!!(m&&m.preview), sniff=!!(m&&m.sniffT>0);
+    var amp=preview?0.35:(sniff?0.18:((m&&m.emerge>0)?0.5:1));
+    var dist=(m&&m.distToPlayer!=null)?m.distToPlayer:3;
+    torso.scale.y=0.8+Math.sin(time*5)*0.04;
+    torso.scale.x=0.9+Math.sin(time*5+0.6)*0.02;
+    headGroup.rotation.y=Math.sin(time*1.7)*0.18+Math.sin(time*19)*0.025
+      +(sniff?Math.sin(time*2.3)*0.35:0);
+    headGroup.rotation.x=Math.sin(time*3.1)*0.08+(sniff?0.38:0);
+    var chomp=(!preview&&dist<1.7)
+      ? Math.max(0,Math.sin(time*9))*0.35
+      : Math.max(0,Math.sin(time*2.6))*0.12;
+    jawGroup.rotation.x=0.16+chomp+(sniff?0.1:0);
+    eyeMat.emissiveIntensity=2.5+Math.sin(time*6.3)*0.55
+      +((!preview&&dist<1.7)?0.8:0);
+    parts.arms.forEach(function(a){
+      a.pivot.rotation.x=Math.sin(time*walkFreq+(a.side>0?Math.PI:0))*0.38*amp
+        +Math.sin(time*3.5+a.side)*0.10-0.12;
+      a.pivot.rotation.z=a.side*(0.06+Math.sin(time*walkFreq*0.5+a.side)*0.05);
+    });
+    parts.legs.forEach(function(l){
+      if(flyer){
+        l.pivot.rotation.x=Math.sin(time*3.2+l.phase)*0.28;
+        l.pivot.rotation.z=l.side*0.12+Math.sin(time*2.6+l.phase)*0.08;
+      } else {
+        l.pivot.rotation.x=Math.sin(time*walkFreq+l.phase)*0.42*amp;
+        l.pivot.rotation.z=Math.sin(time*7+l.phase)*0.09;
+        l.pivot.rotation.y=Math.cos(time*7+l.phase)*0.07;
+      }
+    });
+    parts.wings.forEach(function(w){
+      w.pivot.rotation.z=w.side*(0.12+Math.sin(time*10.5)*0.62);
+      w.pivot.rotation.y=w.side*Math.sin(time*10.5-0.7)*0.16;
+    });
+    /* La embestida de ataque (body.position.z) se recoge sola. */
+    if(dt) creature.position.z*=Math.max(0,1-dt*5);
+  };
+  creature.userData.update=parts.update;
+  return { group:creature, parts:parts, skin:flesh };
+}
+
+function buildMonster(type){
+  var T=TYPES[type];
+  var g=new THREE.Group();
+  var built=createHorrorCreature(type);
+  var parts=built.parts;
+  g.add(built.group);
+
   // soft blob shadow + contact ring on the floor plane (in AR this sits on
   // the real floor; hidden in camera mode, where monsters float)
-  var blob = new THREE.Mesh(new THREE.CircleGeometry(0.42,24),
+  var blob=new THREE.Mesh(new THREE.CircleGeometry(0.58,24),
     occludeMat(new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.42, depthWrite:false})));
   blob.rotation.x=-Math.PI/2; blob.position.y=0.015; blob.renderOrder=1; g.add(blob);
-  parts.blob = blob;
-  var ring = new THREE.Mesh(new THREE.RingGeometry(0.4,0.47,36),
+  parts.blob=blob;
+  var ring=new THREE.Mesh(new THREE.RingGeometry(0.55,0.63,36),
     occludeMat(new THREE.MeshBasicMaterial({color:T.color, transparent:true, opacity:0.8,
       depthWrite:false, side:THREE.DoubleSide})));
   ring.rotation.x=-Math.PI/2; ring.position.y=0.02; ring.renderOrder=2; g.add(ring);
-  parts.ring = ring;
+  parts.ring=ring;
 
-  // HP bar (billboarded in update)
-  var hpG = new THREE.Group(); hpG.position.y = 1.52; g.add(hpG);
-  var hpBg = new THREE.Mesh(new THREE.PlaneGeometry(0.52,0.07),
+  // HP bar (billboarded in update), just above the dorsal spikes
+  var hpG=new THREE.Group(); hpG.position.y=1.02; g.add(hpG);
+  var hpBg=new THREE.Mesh(new THREE.PlaneGeometry(0.52,0.07),
     occludeMat(new THREE.MeshBasicMaterial({color:0x10151c, transparent:true, opacity:0.75, depthWrite:false})));
   hpBg.renderOrder=5; hpG.add(hpBg);
-  var hpFg = new THREE.Mesh(new THREE.PlaneGeometry(0.48,0.045),
+  var hpFg=new THREE.Mesh(new THREE.PlaneGeometry(0.48,0.045),
     occludeMat(new THREE.MeshBasicMaterial({color:0xa6f750, depthWrite:false})));
   hpFg.position.z=0.002; hpFg.renderOrder=6; hpG.add(hpFg);
   parts.hpG=hpG; parts.hpFg=hpFg;
 
   g.scale.setScalar(T.scale);
   g.traverse(function(o){ if(o.isMesh && o.userData.part) o.userData.isMonsterPart=true; });
-  return { group:g, parts:parts, skin:skin };
+  return { group:g, parts:parts, skin:built.skin };
 }
 
 /* ================= Audio (synth) ================= */
@@ -1359,8 +1569,8 @@ function killMonster(m, point){
   score+=gained;
   SFX.die();
   if(navigator.vibrate) navigator.vibrate([25,40,25]);
-  burst(m.group.position.clone().add(new THREE.Vector3(0,0.75,0)),
-        m.type==='bruto'?0x9a72c9:(m.type==='volador'?0x2ee6a8:0xff7a6b), 34, 1.7);
+  burst(m.group.position.clone().add(new THREE.Vector3(0,0.55*m.fullScale,0)),
+        m.type==='bruto'?0xb06ee8:(m.type==='volador'?0x2ee6a8:0xff5a4e), 34, 1.7);
   floater(point||m.group.position.clone().add(new THREE.Vector3(0,1.2,0)), '+'+gained);
   m.parts.hpG.visible=false; m.parts.blob.visible=false; m.parts.ring.visible=false;
   updateHUD();
@@ -2178,6 +2388,7 @@ function step(dt, frame){
     }
     var toPlayer=playerPos.clone().sub(m.group.position); toPlayer.y=0;
     var dist=toPlayer.length();
+    m.distToPlayer=dist;
     m.group.rotation.y=Math.atan2(toPlayer.x,toPlayer.z);
     var t=elapsed* (m.type==='rapido'?6.5:5) + m.phase;
     if(m.preview){
@@ -2205,7 +2416,7 @@ function step(dt, frame){
           m.sniffT=0.8; m.sniffCd=4.2+Math.random()*2.4;
           if(elapsed-lastSniffAt>2.4){
             lastSniffAt=elapsed;
-            floater(m.group.position.clone().add(new THREE.Vector3(0,1.35*m.fullScale,0)), '?', '#ffe9a8');
+            floater(m.group.position.clone().add(new THREE.Vector3(0,1.12*m.fullScale,0)), '?', '#ffe9a8');
           }
         }
       } else if(m.seesPlayer || m.unseenFor>=5){ m.sniffT=0; }
@@ -2302,7 +2513,7 @@ function step(dt, frame){
             if(j===i||monsters[j].dead) continue;
             var d=m.group.position.clone().sub(monsters[j].group.position); d.y=0;
             var dl=d.length();
-            if(dl>0.001&&dl<0.85) chosen.add(d.normalize().multiplyScalar((0.85-dl)*0.7));
+            if(dl>0.001&&dl<1.0) chosen.add(d.normalize().multiplyScalar((1.0-dl)*0.7));
           }
           chosen.normalize();
           var prevX=px, prevZ=pz, wasBlocked=blockedFor(m,px,pz,0.22);
@@ -2346,7 +2557,7 @@ function step(dt, frame){
     // (only the body bobs); camera-mode monsters float and sway.
     if(m.grounded && m.fly===0){
       m.group.position.y = m.baseY;
-      if(!m.preview) m.parts.body.position.y = Math.abs(Math.sin(t))*0.045;
+      if(!m.preview) m.parts.body.position.y = Math.abs(Math.sin(t))*0.035;
     } else if(m.grounded){
       m.group.position.y = m.baseY + Math.sin(t*0.9)*0.1;
     } else {
@@ -2354,13 +2565,14 @@ function step(dt, frame){
       m.parts.body.position.y = Math.sin(t*0.5)*0.05;
     }
     m.parts.body.rotation.z = Math.sin(t*0.5)*0.05;
-    m.parts.wings.forEach(function(w){ w.pivot.rotation.z = w.side*Math.sin(t*2.4)*0.75; });
-    m.parts.arms.forEach(function(a){ a.pivot.rotation.x = Math.sin(t + (a.side>0?Math.PI:0))*0.55 - 0.5; });
-    m.parts.legs.forEach(function(l){ l.pivot.rotation.x = Math.sin(t + l.idx*1.1 + (l.side>0?Math.PI:0))*0.6; });
+    if(m.parts.update) m.parts.update(elapsed+m.phase, m, dt);
     if(m.flash>0){
       m.flash-=dt;
       m.skin.emissive.setHex(0xffffff); m.skin.emissiveIntensity=Math.max(0,m.flash)*4;
-    } else m.skin.emissiveIntensity=0;
+    } else {
+      m.skin.emissive.setHex(m.skin.userData.baseEmissive||0);
+      m.skin.emissiveIntensity=m.skin.userData.baseEmissiveIntensity||0;
+    }
     // hp bar faces camera (compensate parent rotation)
     _inv.copy(m.group.quaternion).invert();
     m.parts.hpG.quaternion.copy(_inv).multiply(camera.quaternion);
