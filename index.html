@@ -142,6 +142,35 @@
     font-size:16px; font-weight:700; line-height:1.4; text-shadow:0 1px 4px rgba(0,0,0,.7);
   }
   #calibHint small { display:block; font-size:13px; font-weight:600; color:#b9e8d4; margin-top:3px; }
+  /* ---------- Depth diagnostic view (v7) ---------- */
+  #depthCanvas { position:absolute; inset:0; width:100%; height:100%; display:none;
+    pointer-events:none; image-rendering:pixelated; }
+  #depthCanvas.on { display:block; }
+  #depthPanel {
+    position:absolute; left:12px; top:calc(150px + env(safe-area-inset-top,0px));
+    width:min(80vw,348px); display:none; pointer-events:none;
+    padding:9px 11px 8px; border-radius:12px;
+    background:rgba(5,12,16,.82); border:1px solid #35d3f4; color:#e8fbff;
+    font-size:11.5px; line-height:1.45;
+  }
+  #depthPanel.on { display:block; }
+  #depthPanel .dpTitle { font-size:12px; font-weight:900; letter-spacing:.07em;
+    text-transform:uppercase; color:#8feaff; margin-bottom:3px; }
+  #depthReadout { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space:pre-line; font-variant-numeric:tabular-nums; }
+  .dpLegend { height:10px; border-radius:5px; margin-top:7px;
+    background:linear-gradient(90deg,#ff281e,#ffb03a 28%,#37e05a 52%,#1e9bff 78%,#5a2ee6); }
+  /* Labels sit at their true positions on the log scale the map uses
+     (0,3 m → 6 m): 1 m ≈ 40 %, 2 m ≈ 63 %, 3 m ≈ 77 %. */
+  .dpScale { position:relative; height:14px; font-size:10px; color:#bfe9f5; margin-top:2px; }
+  .dpScale span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
+  .dpScale span:first-child { transform:none; }
+  .dpScale span:last-child { transform:translateX(-100%); }
+  .dpNote { font-size:10.5px; color:#cfe8df; margin-top:5px; line-height:1.4; }
+  .dpNoData { display:inline-block; width:10px; height:10px; border-radius:2px;
+    background:#3a0a4a; border:1px solid #b45ae0; vertical-align:-1px; margin-right:3px; }
+  #depthBtn { display:block; margin-top:6px; font-size:13px; }
+  #depthBtn.on { border-color:#35d3f4; color:#8feaff; background:rgba(20,70,90,.75); }
   #dmgVin { position:absolute; inset:0; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, transparent 46%, rgba(255,40,30,.55) 100%); transition:opacity .45s ease; }
   #floaters { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
@@ -191,6 +220,7 @@
 <div id="gl"></div>
 
 <div id="overlay">
+  <canvas id="depthCanvas" width="144" height="256"></canvas>
   <div id="dmgVin"></div>
   <div id="indicators"></div>
   <div id="topbar">
@@ -205,7 +235,14 @@
   </div>
   <div id="modeChip">Demo 3D</div>
   <div id="hideChip">Escondido tras un mueble ✓ · no te ven</div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v6</div>
+  <div id="depthPanel">
+    <div class="dpTitle">Profundidad · diagnóstico</div>
+    <div id="depthReadout">Esperando datos…</div>
+    <div class="dpLegend"></div>
+    <div class="dpScale"><span style="left:0">0,3 m</span><span style="left:40%">1 m</span><span style="left:63%">2 m</span><span style="left:77%">3 m</span><span style="left:100%">6 m +</span></div>
+    <div class="dpNote"><span class="dpNoData"></span>sin datos · cajas cian = mueble aprendido (confirmado), amarillas = aún sin confirmar. Haz captura apuntando al sofá.</div>
+  </div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v7</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -217,6 +254,7 @@
       <div class="lab">Energía</div>
       <div id="ammoVal">12<small> / 12</small></div>
       <button class="iconBtn" id="reloadBtn">Recargar</button>
+      <button class="iconBtn" id="depthBtn">Profundidad</button>
     </div>
     <button id="fireBtn">FUEGO</button>
   </div>
@@ -225,8 +263,9 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v6</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
     <p>Apunta con el centro de la pantalla, muévete por la habitación y dispara antes de que te alcancen. Avanzan despacio, para que puedas esconderte tras los muebles y ver cómo te pierden de vista; cada oleada trae más.</p>
+    <p><b>Nuevo en la v7:</b> en AR, el botón <b>Profundidad</b> pinta en colores lo que tu móvil cree ver (rojo = cerca, azul = lejos) y las cajas de los muebles que el juego ha aprendido. Úsalo ya durante la calibración, apunta al sofá y haz captura: así sabremos si el mapa llega mal o lo interpretamos mal.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil (o arrastra en la demo) para apuntar con la mira central.</div>
       <div><b>2 · Dispara</b>Botón FUEGO, toque en pantalla o barra espaciadora. Los ojos hacen daño doble.</div>
@@ -252,7 +291,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v6</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -262,7 +301,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v6</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -286,8 +325,10 @@
    v1 prototipo · v2 corrección de sesión AR/cámara · v3 anclaje al suelo
    con calibración y portales · v4 número de versión visible · v5 los
    muebles tapan y frenan a los monstruos (profundidad ARCore) · v6 ritmo
-   mucho más tranquilo para poder esconderse tras los muebles y verlo. */
-var GAME_VERSION = 'v6';
+   mucho más tranquilo para poder esconderse tras los muebles y verlo ·
+   v7 vista de profundidad diagnóstica (mapa en falso color + cajas de
+   muebles aprendidas + panel de datos) para ver qué cree ver el móvil. */
+var GAME_VERSION = 'v7';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -400,6 +441,181 @@ function occludeMat(mat){
   };
   mat.customProgramCacheKey = function(){ return 'depth-occlusion-v5'; };
   return mat;
+}
+/* ---- v7 diagnostic depth view ----
+   Paints the ARCore depth map in false colour, sampled EXACTLY like the
+   occlusion shader samples it (same matrix, same flipY), so a screenshot
+   shows what the game actually sees: if the red/orange blob does not sit
+   on the sofa, the map or its orientation is wrong; if it does but there
+   are no cyan boxes on it, the obstacle learning is filtering it out.
+   Cyan boxes = obstacle cells the monsters respect (hits>=2); yellow =
+   seen once, not yet confirmed. Works during calibration too, before
+   any monster spawns, so it can be checked calmly. */
+var diagOn=false, diagLastDraw=0, diagLastBoxes=0, diagLastReadout=0, diagImg=null;
+var diagMeta={format:'—', usage:'—', rawScale:1, validPct:0, nearPct:0};
+var arGrantedFeatures=[], arenaDetected=false, diagChipText='';
+var depthLUT=(function(){
+  var stops=[[255,40,30],[255,176,58],[55,224,90],[30,155,255],[90,46,230]];
+  var at=[0,0.28,0.52,0.78,1], lut=[];
+  for(var i=0;i<256;i++){
+    var t=i/255, s=0;
+    while(s<at.length-2 && t>at[s+1]) s++;
+    var f=(t-at[s])/(at[s+1]-at[s]);
+    lut.push([0,1,2].map(function(c){
+      return Math.round(stops[s][c]+(stops[s+1][c]-stops[s][c])*f);
+    }));
+  }
+  return lut;
+})();
+function fmtM(v){
+  return (v==null || !isFinite(v)) ? '—' : v.toFixed(2).replace('.',',')+' m';
+}
+function setDiag(on){
+  diagOn=!!on;
+  var canvas=document.getElementById('depthCanvas');
+  document.getElementById('depthPanel').classList.toggle('on', diagOn);
+  document.getElementById('depthBtn').classList.toggle('on', diagOn);
+  canvas.classList.toggle('on', diagOn);
+  if(diagOn){
+    var h=Math.max(144, Math.min(320, Math.round(144*window.innerHeight/Math.max(1,window.innerWidth))));
+    if(canvas.width!==144 || canvas.height!==h){ canvas.width=144; canvas.height=h; diagImg=null; }
+    diagLastDraw=0; diagLastBoxes=0; diagLastReadout=0;
+    drawDepthView(); updateDiagBoxes(); updateDiagReadout();
+  } else {
+    diagBoxPool.forEach(function(it){ it.box.visible=false; it.edge.visible=false; });
+  }
+}
+function drawDepthView(){
+  var canvas=document.getElementById('depthCanvas');
+  var ctx=canvas.getContext('2d');
+  if(mode!=='ar' || !depthActive || !depthTexData || !depthTexW){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    return;
+  }
+  var W=canvas.width, H=canvas.height;
+  if(!diagImg || diagImg.width!==W || diagImg.height!==H) diagImg=ctx.createImageData(W,H);
+  var px=diagImg.data, e=depthOcclusion.matrix.value.elements;
+  var flip=depthOcclusion.flipY.value;
+  var logMin=Math.log(0.3), logRange=Math.log(6)-logMin;
+  var dw=depthTexW, dh=depthTexH;
+  for(var y=0;y<H;y++){
+    var nyView=1-(y+0.5)/H;
+    var ny=(flip<0.5)?1-nyView:nyView;
+    for(var x=0;x<W;x++){
+      var nx=(x+0.5)/W;
+      var du=e[0]*nx+e[4]*ny+e[12];
+      var dv=e[1]*nx+e[5]*ny+e[13];
+      if(flip>0.5) dv=1-dv;
+      var o=(y*W+x)*4, d=0;
+      if(du>=0 && du<1 && dv>=0 && dv<1)
+        d=depthTexData[Math.floor(dv*dh)*dw+Math.floor(du*dw)];
+      if(!d){ px[o]=38; px[o+1]=4; px[o+2]=54; px[o+3]=150; }
+      else{
+        var t=(Math.log(Math.max(0.3,d))-logMin)/logRange;
+        var c=depthLUT[Math.max(0,Math.min(255,Math.round(t*255)))];
+        px[o]=c[0]; px[o+1]=c[1]; px[o+2]=c[2]; px[o+3]=208;
+      }
+    }
+  }
+  ctx.putImageData(diagImg,0,0);
+}
+function updateDiagReadout(){
+  var el=document.getElementById('depthReadout');
+  if(mode==='demo' || mode==='menu'){
+    el.textContent='Demo: no hay mapa de profundidad (solo en AR).\n'+
+      'Las cajas cian son los muebles virtuales que frenan a los monstruos.';
+    return;
+  }
+  if(mode==='cam'){
+    el.textContent='Modo cámara: no hay mapa de profundidad.\n'+
+      'Entra en AR (WebXR) para diagnosticar qué ve el móvil.';
+    return;
+  }
+  if(!depthActive){
+    el.textContent='AR sin datos de profundidad todavía.\n'+
+      'features concedidas: '+(arGrantedFeatures.join(', ')||'—')+'\n'+
+      'Si no aparece «depth-sensing», Chrome/ARCore no lo concedió en esta sesión.';
+    return;
+  }
+  var total=0, strong=0;
+  obstacleGrid.forEach(function(cell){
+    if(elapsed-cell.last>45) return;
+    total++; if(cell.hits>=2) strong++;
+  });
+  var centre=(elapsed-centreDepthAt<1)?fmtM(centreDepth):'—';
+  var flipTxt=(depthFlipY===null)
+    ? 'calibrando (puntos flip0:'+depthFlipScore[0]+' flip1:'+depthFlipScore[1]+', frames '+depthFrames+')'
+    : depthFlipY+' ✓';
+  el.textContent=
+    'formato '+diagMeta.format+' · uso '+diagMeta.usage+' · '+depthTexW+'×'+depthTexH+'\n'+
+    'píxeles válidos '+diagMeta.validPct+'% · cerca (<2 m) '+diagMeta.nearPct+'%\n'+
+    'centro de pantalla: '+centre+' · escala raw '+diagMeta.rawScale+'\n'+
+    'flipY '+flipTxt+' · oclusión '+(depthOcclusion.enabled.value>0.5?'ACTIVA':'inactiva')+'\n'+
+    'suelo Y '+floorY.toFixed(2).replace('.',',')+' · '+arRefSpaceType+
+    ' · celdas mueble '+strong+'/'+total+' (confirmadas/total)';
+}
+var diagBoxPool=[];
+var diagBoxMats=null;
+function buildDiagPool(){
+  var geo=new THREE.BoxGeometry(1,1,1); geo.translate(0,0.5,0);
+  var edgeGeo=new THREE.EdgesGeometry(geo);
+  diagBoxMats={
+    strong:new THREE.MeshBasicMaterial({color:0x35d3f4,transparent:true,opacity:0.34,depthWrite:false,depthTest:false}),
+    weak:new THREE.MeshBasicMaterial({color:0xffd34d,transparent:true,opacity:0.16,depthWrite:false,depthTest:false}),
+    strongEdge:new THREE.LineBasicMaterial({color:0x8feaff,transparent:true,opacity:0.95,depthTest:false}),
+    weakEdge:new THREE.LineBasicMaterial({color:0xffd34d,transparent:true,opacity:0.55,depthTest:false})
+  };
+  for(var i=0;i<420;i++){
+    var box=new THREE.Mesh(geo,diagBoxMats.strong);
+    var edge=new THREE.LineSegments(edgeGeo,diagBoxMats.strongEdge);
+    box.renderOrder=14; edge.renderOrder=15;
+    box.visible=false; edge.visible=false;
+    box.frustumCulled=false; edge.frustumCulled=false;
+    scene.add(box); scene.add(edge);
+    diagBoxPool.push({box:box,edge:edge});
+  }
+}
+function updateDiagBoxes(){
+  if(!diagBoxPool.length) buildDiagPool();
+  var entries=[];
+  if(diagOn && mode==='ar'){
+    obstacleGrid.forEach(function(cell,key){
+      if(elapsed-cell.last>45) return;
+      var parts=key.split(',');
+      var x=(parseInt(parts[0],10)+0.5)*OBST_CELL;
+      var z=(parseInt(parts[1],10)+0.5)*OBST_CELL;
+      var dx=x-playerPos.x, dz=z-playerPos.z;
+      entries.push({x:x,z:z,h:cell.h,strong:cell.hits>=2,d:dx*dx+dz*dz});
+    });
+    entries.sort(function(a,b){ return a.d-b.d; });
+  } else if(diagOn && (mode==='demo' || mode==='menu')){
+    DEMO_OBSTACLES.forEach(function(o){
+      entries.push({x:(o.minX+o.maxX)/2, z:(o.minZ+o.maxZ)/2, h:o.h, strong:true,
+                    w:o.maxX-o.minX, dpt:o.maxZ-o.minZ, d:0});
+    });
+  }
+  for(var i=0;i<diagBoxPool.length;i++){
+    var it=diagBoxPool[i], en=entries[i];
+    if(!en){ it.box.visible=false; it.edge.visible=false; continue; }
+    var w=en.w||OBST_CELL*0.92, dpt=en.dpt||OBST_CELL*0.92;
+    it.box.visible=true; it.edge.visible=true;
+    it.box.position.set(en.x,floorY,en.z);
+    it.edge.position.copy(it.box.position);
+    it.box.scale.set(w,Math.max(0.05,en.h),dpt);
+    it.edge.scale.copy(it.box.scale);
+    it.box.material=en.strong?diagBoxMats.strong:diagBoxMats.weak;
+    it.edge.material=en.strong?diagBoxMats.strongEdge:diagBoxMats.weakEdge;
+  }
+}
+/* Honest chip: «muebles ✓» only once depth data is arriving AND its
+   orientation is calibrated; before that, say what is actually true. */
+function updateDepthChip(){
+  if(arPhase!=='locked') return;
+  var text=!depthActive
+    ? (arenaDetected?'AR · anclado a tu suelo ✓':'AR · suelo estimado')
+    : (depthFlipY===null ? 'AR · anclado · profundidad calibrando…'
+                         : 'AR · anclado · muebles ✓');
+  if(text!==diagChipText){ diagChipText=text; setModeChip(text,'ar'); }
 }
 function flatRing(inner, outer, color, opacity){
   var m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 48),
@@ -1077,6 +1293,7 @@ function toMenu(){
   playing=false; paused=false; previewMode=true;
   xrReticle.visible=false;
   arPhase='idle'; portals=[]; hideARVisuals();
+  setDiag(false); arGrantedFeatures=[]; diagChipText='';
   depthActive=false; depthOcclusion.enabled.value=0; centreDepth=0;
   obstacleGrid.clear();
   $('fireBtn').textContent='FUEGO';
@@ -1284,6 +1501,8 @@ function onXRFailed(err){
 function onXRSession(session){
   xrSession=session;
   var granted = session.enabledFeatures || [];
+  arGrantedFeatures=granted.slice();
+  depthActive=false; centreDepth=0; diagChipText='';
   arHasDomOverlay = granted.indexOf('dom-overlay')>=0;
   /* Pick the best reference space the session actually granted, so three
      does not request one that was never enabled. */
@@ -1324,7 +1543,7 @@ function onXRSession(session){
     $('fireBtn').textContent='FIJAR';
     setModeChip('AR · buscando suelo…','ar');
     var hint=$('calibHint');
-    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos, mirando también los muebles para que los reconozca</small>';
+    hint.innerHTML='Apunta al suelo, al centro libre de la habitación<small>Mueve el móvil despacio en círculos, mirando también los muebles · botón Profundidad para ver lo que cree ver tu móvil</small>';
     hint.style.display='block';
     /* Hit-test source from the viewer (centre of screen). */
     if(granted.indexOf('hit-test')>=0 && session.requestHitTestSource){
@@ -1376,8 +1595,8 @@ function lockArena(center, hitResult, detected){
   floorReticle.visible=false; floorDot.visible=false;
   $('calibHint').style.display='none';
   $('fireBtn').textContent='FUEGO';
-  setModeChip(depthActive?'AR · anclado · muebles ✓'
-              :(detected?'AR · anclado a tu suelo ✓':'AR · suelo estimado'),'ar');
+  arenaDetected=!!detected; diagChipText='';
+  updateDepthChip();
   /* Real XR anchor on the detected floor point, when granted: ARCore
      keeps correcting its pose as tracking improves, and updateAR()
      shifts arena, portals and monsters by the same delta. */
@@ -1440,10 +1659,19 @@ function depthToMetres(info){
       v=(modeB ? src[i*2+1]+src[i*2]*256 : src[i*2]+src[i*2+1]*256)*sc;
       out[i]=(v>0.15 && v<9)?v:0;
     }
+    diagMeta.format='luminance-alpha (orden '+(modeB?'BA':'AB')+', escala '+sc+')';
   } else {
     var fsrc=new Float32Array(info.data);
     for(i=0;i<n;i++){ v=fsrc[i]*scale; out[i]=(v>0.15 && v<9)?v:0; }
+    diagMeta.format=format||'float32';
   }
+  /* Diagnostic stats: how much of the map is real data at all. */
+  var valid=0, near=0;
+  for(i=0;i<n;i++){ if(out[i]){ valid++; if(out[i]<2) near++; } }
+  diagMeta.validPct=Math.round(valid/n*100);
+  diagMeta.nearPct=Math.round(near/n*100);
+  diagMeta.rawScale=scale;
+  diagMeta.usage=(xrSession && xrSession.depthUsage)||'—';
   depthOcclusion.tex.value.needsUpdate=true;
   return out;
 }
@@ -1509,7 +1737,9 @@ function processDepth(frame, refSpace){
     var dx=_depthPt.x-playerPos.x, dz=_depthPt.z-playerPos.z;
     var hd=Math.hypot(dx,dz);
     if(hd<0.4 || hd>4.5) continue;                       // own body / too far
-    var key=Math.round(_depthPt.x/OBST_CELL)+','+Math.round(_depthPt.z/OBST_CELL);
+    /* floor(), matching obstacleHeightAt's cell lookup: round() shifted
+       every learned cell half a cell (+7,5 cm) from where it is tested. */
+    var key=Math.floor(_depthPt.x/OBST_CELL)+','+Math.floor(_depthPt.z/OBST_CELL);
     var cell=obstacleGrid.get(key);
     if(cell){ cell.h=Math.max(cell.h,height); cell.hits++; cell.last=elapsed; }
     else obstacleGrid.set(key,{h:height,hits:1,last:elapsed});
@@ -1522,8 +1752,7 @@ function processDepth(frame, refSpace){
     }
   }
   depthOcclusion.enabled.value=(depthFlipY!==null)?1:0;
-  if(!wasActive && arPhase==='locked')
-    setModeChip('AR · anclado · muebles ✓','ar');
+  updateDepthChip();
   if(elapsed-lastGridClean>5){
     lastGridClean=elapsed;
     obstacleGrid.forEach(function(cell,key){
@@ -1601,6 +1830,10 @@ function updateAR(frame, dt){
 /* ---- HUD buttons ---- */
 $('fireBtn').addEventListener('pointerdown', function(e){ e.preventDefault(); shoot(); });
 $('reloadBtn').addEventListener('click', function(){ audio(); startReload(); });
+$('depthBtn').addEventListener('click', function(){
+  audio(); tone(diagOn?520:760, diagOn?380:980, 0.09, 'triangle', 0.08);
+  setDiag(!diagOn);
+});
 $('pauseBtn').addEventListener('click', function(){
   if(!playing) return;
   paused=true;
@@ -1641,6 +1874,7 @@ window.addEventListener('keydown', function(e){
   keys[e.key.toLowerCase()]=true;
   if(e.code==='Space'){ e.preventDefault(); if(playing) shoot(); }
   if(e.key.toLowerCase()==='r') startReload();
+  if(e.key.toLowerCase()==='p' && mode!=='menu') setDiag(!diagOn);
   if(e.key==='Escape' && playing && !paused) $('pauseBtn').click();
 });
 window.addEventListener('keyup', function(e){ keys[e.key.toLowerCase()]=false; });
@@ -1933,6 +2167,14 @@ function step(dt, frame){
     tracers[q].life-=dt;
     tracers[q].mesh.material.opacity=Math.max(0,tracers[q].life/0.09)*0.95;
     if(tracers[q].life<=0){ scene.remove(tracers[q].mesh); tracers.splice(q,1); }
+  }
+
+  /* Diagnostic depth view refresh (throttled; also runs while
+     calibrating, before play starts). */
+  if(diagOn){
+    if(elapsed-diagLastDraw>0.12){ diagLastDraw=elapsed; drawDepthView(); }
+    if(elapsed-diagLastBoxes>0.4){ diagLastBoxes=elapsed; updateDiagBoxes(); }
+    if(elapsed-diagLastReadout>0.25){ diagLastReadout=elapsed; updateDiagReadout(); }
   }
 
   /* The all-clear text is only true when NO living monster has line of
