@@ -242,7 +242,7 @@
     <div class="dpScale"><span style="left:0">0,3 m</span><span style="left:40%">1 m</span><span style="left:63%">2 m</span><span style="left:77%">3 m</span><span style="left:100%">6 m +</span></div>
     <div class="dpNote"><span class="dpNoData"></span>sin datos · cajas cian = mueble aprendido (confirmado), amarillas = aún sin confirmar. Haz captura apuntando al sofá.</div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v7</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v8</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -263,9 +263,9 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span><span class="note">Comprueba este número para saber si tienes la última versión cargada.</span></div>
     <p>Apunta con el centro de la pantalla, muévete por la habitación y dispara antes de que te alcancen. Avanzan despacio, para que puedas esconderte tras los muebles y ver cómo te pierden de vista; cada oleada trae más.</p>
-    <p><b>Nuevo en la v7:</b> en AR, el botón <b>Profundidad</b> pinta en colores lo que tu móvil cree ver (rojo = cerca, azul = lejos) y las cajas de los muebles que el juego ha aprendido. Úsalo ya durante la calibración, apunta al sofá y haz captura: así sabremos si el mapa llega mal o lo interpretamos mal.</p>
+    <p><b>Nuevo en la v8:</b> corregida la oclusión. El mueble que ya bloqueaba tus disparos ahora también <b>tapa al monstruo que tenga detrás</b> y le corta el paso, para que tenga que rodearlo. Si aun así lo ves a través del sofá, pulsa <b>Profundidad</b> en AR y haz captura: el mapa en colores debe dibujar el sofá donde está el sofá.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil (o arrastra en la demo) para apuntar con la mira central.</div>
       <div><b>2 · Dispara</b>Botón FUEGO, toque en pantalla o barra espaciadora. Los ojos hacen daño doble.</div>
@@ -291,7 +291,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -301,7 +301,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v7</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v8</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -327,8 +327,12 @@
    muebles tapan y frenan a los monstruos (profundidad ARCore) · v6 ritmo
    mucho más tranquilo para poder esconderse tras los muebles y verlo ·
    v7 vista de profundidad diagnóstica (mapa en falso color + cajas de
-   muebles aprendidas + panel de datos) para ver qué cree ver el móvil. */
-var GAME_VERSION = 'v7';
+   muebles aprendidas + panel de datos) para ver qué cree ver el móvil ·
+   v8 oclusión de verdad: la matriz de alineación del mapa de profundidad
+   se leía mal (es un XRRigidTransform, no un DOMMatrix) y llegaba con
+   valores inválidos, así que el mueble bloqueaba el disparo pero nunca
+   tapaba al monstruo ni le cortaba el paso. */
+var GAME_VERSION = 'v8';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -402,11 +406,9 @@ scene.add(fill);
    so monsters also walk around furniture instead of through it.
    Disabled (uniform 0) outside AR or when the phone gives no depth. */
 var depthOcclusion = {
-  enabled:    { value: 0 },
-  tex:        { value: null },
-  matrix:     { value: new THREE.Matrix4() },
-  flipY:      { value: 0 },
-  resolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) }
+  enabled: { value: 0 },
+  tex:     { value: null },
+  matrix:  { value: new THREE.Matrix4() }
 };
 function occludeMat(mat){
   if(!mat || mat.userData._occl) return mat;
@@ -415,31 +417,36 @@ function occludeMat(mat){
     shader.uniforms.uDepthTex = depthOcclusion.tex;
     shader.uniforms.uDepthMatrix = depthOcclusion.matrix;
     shader.uniforms.uDepthEnabled = depthOcclusion.enabled;
-    shader.uniforms.uDepthFlipY = depthOcclusion.flipY;
-    shader.uniforms.uDepthResolution = depthOcclusion.resolution;
-    shader.vertexShader = 'varying float vOcclViewZ;\n' + shader.vertexShader.replace(
+    /* Norm-view coords come from clip space, not gl_FragCoord: the XR
+       framebuffer viewport need not match the drawing buffer, and clip
+       space is always exactly the view the depth map describes.
+       Normalized view coordinates have their origin at the TOP LEFT
+       (WebXR depth spec), hence the inverted Y. */
+    shader.vertexShader = 'varying float vOcclViewZ; varying vec4 vOcclClip;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\n vOcclViewZ = -mvPosition.z;');
+      '#include <project_vertex>\n vOcclViewZ = -mvPosition.z; vOcclClip = gl_Position;');
     shader.fragmentShader = (
       'uniform sampler2D uDepthTex; uniform mat4 uDepthMatrix;' +
-      'uniform float uDepthEnabled; uniform float uDepthFlipY;' +
-      'uniform vec2 uDepthResolution; varying float vOcclViewZ;\n'
+      'uniform float uDepthEnabled;' +
+      'varying float vOcclViewZ; varying vec4 vOcclClip;\n'
     ) + shader.fragmentShader.replace(
       '#include <clipping_planes_fragment>',
       '#include <clipping_planes_fragment>\n' +
       'if(uDepthEnabled > 0.5){' +
-      '  vec2 normView = gl_FragCoord.xy / uDepthResolution;' +
-      '  if(uDepthFlipY < 0.5) normView.y = 1.0 - normView.y;' +
+      '  vec2 ndc = vOcclClip.xy / vOcclClip.w;' +
+      '  vec2 normView = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);' +
       '  vec2 depthUV = (uDepthMatrix * vec4(normView, 0.0, 1.0)).xy;' +
-      '  if(uDepthFlipY > 0.5) depthUV.y = 1.0 - depthUV.y;' +
       '  if(depthUV.x >= 0.0 && depthUV.x <= 1.0 && depthUV.y >= 0.0 && depthUV.y <= 1.0){' +
-      '    float realDepth = texture2D(uDepthTex, depthUV).r;' +
+      /* Depth is packed as millimetres in RG of an RGBA8 texture: a float
+         texture (R32F) is not sampleable on every Android GPU, RGBA8 is. */
+      '    vec2 packed = texture2D(uDepthTex, depthUV).rg;' +
+      '    float realDepth = dot(packed, vec2(255.0, 65280.0)) * 0.001;' +
       '    float bias = 0.07 + vOcclViewZ * 0.02;' +
       '    if(realDepth > 0.15 && realDepth < 9.0 && realDepth < vOcclViewZ - bias) discard;' +
       '  }' +
       '}');
   };
-  mat.customProgramCacheKey = function(){ return 'depth-occlusion-v5'; };
+  mat.customProgramCacheKey = function(){ return 'depth-occlusion-v8'; };
   return mat;
 }
 /* ---- v7 diagnostic depth view ----
@@ -495,17 +502,14 @@ function drawDepthView(){
   var W=canvas.width, H=canvas.height;
   if(!diagImg || diagImg.width!==W || diagImg.height!==H) diagImg=ctx.createImageData(W,H);
   var px=diagImg.data, e=depthOcclusion.matrix.value.elements;
-  var flip=depthOcclusion.flipY.value;
   var logMin=Math.log(0.3), logRange=Math.log(6)-logMin;
   var dw=depthTexW, dh=depthTexH;
   for(var y=0;y<H;y++){
-    var nyView=1-(y+0.5)/H;
-    var ny=(flip<0.5)?1-nyView:nyView;
+    var ny=(y+0.5)/H;   /* norm view origin is top-left, like the canvas */
     for(var x=0;x<W;x++){
       var nx=(x+0.5)/W;
       var du=e[0]*nx+e[4]*ny+e[12];
       var dv=e[1]*nx+e[5]*ny+e[13];
-      if(flip>0.5) dv=1-dv;
       var o=(y*W+x)*4, d=0;
       if(du>=0 && du<1 && dv>=0 && dv<1)
         d=depthTexData[Math.floor(dv*dh)*dw+Math.floor(du*dw)];
@@ -543,14 +547,12 @@ function updateDiagReadout(){
     total++; if(cell.hits>=2) strong++;
   });
   var centre=(elapsed-centreDepthAt<1)?fmtM(centreDepth):'—';
-  var flipTxt=(depthFlipY===null)
-    ? 'calibrando (puntos flip0:'+depthFlipScore[0]+' flip1:'+depthFlipScore[1]+', frames '+depthFrames+')'
-    : depthFlipY+' ✓';
+  var flipTxt=depthMatrixOk?'matriz ✓':'matriz ✗ (sin alinear)';
   el.textContent=
     'formato '+diagMeta.format+' · uso '+diagMeta.usage+' · '+depthTexW+'×'+depthTexH+'\n'+
     'píxeles válidos '+diagMeta.validPct+'% · cerca (<2 m) '+diagMeta.nearPct+'%\n'+
     'centro de pantalla: '+centre+' · escala raw '+diagMeta.rawScale+'\n'+
-    'flipY '+flipTxt+' · oclusión '+(depthOcclusion.enabled.value>0.5?'ACTIVA':'inactiva')+'\n'+
+    flipTxt+' · oclusión '+(depthOcclusion.enabled.value>0.5?'ACTIVA':'inactiva')+'\n'+
     'suelo Y '+floorY.toFixed(2).replace('.',',')+' · '+arRefSpaceType+
     ' · celdas mueble '+strong+'/'+total+' (confirmadas/total)';
 }
@@ -613,8 +615,8 @@ function updateDepthChip(){
   if(arPhase!=='locked') return;
   var text=!depthActive
     ? (arenaDetected?'AR · anclado a tu suelo ✓':'AR · suelo estimado')
-    : (depthFlipY===null ? 'AR · anclado · profundidad calibrando…'
-                         : 'AR · anclado · muebles ✓');
+    : (!depthMatrixOk ? 'AR · anclado · profundidad sin alinear'
+                      : 'AR · anclado · muebles ✓');
   if(text!==diagChipText){ diagChipText=text; setModeChip(text,'ar'); }
 }
 function flatRing(inner, outer, color, opacity){
@@ -643,7 +645,7 @@ var arenaCenter = new THREE.Vector3(), portals = [];
    but not a sofa back. */
 var obstacleGrid = new Map();       // "ix,iz" -> {h, hits, last}
 var OBST_CELL = 0.15;
-var depthActive = false, centreDepth = 0, centreDepthAt = -10;
+var depthActive = false, depthMatrixOk = false, centreDepth = 0, centreDepthAt = -10;
 var DEMO_OBSTACLES = [
   {minX:-4.7, maxX:-2.1, minZ:-3.16, maxZ:-2.05, h:1.3},   // sofa
   {minX:-4.0, maxX:-2.8, minZ:-1.66, maxZ:-1.04, h:0.46},  // coffee table
@@ -1294,7 +1296,7 @@ function toMenu(){
   xrReticle.visible=false;
   arPhase='idle'; portals=[]; hideARVisuals();
   setDiag(false); arGrantedFeatures=[]; diagChipText='';
-  depthActive=false; depthOcclusion.enabled.value=0; centreDepth=0;
+  depthActive=false; depthMatrixOk=false; depthOcclusion.enabled.value=0; centreDepth=0;
   obstacleGrid.clear();
   $('fireBtn').textContent='FUEGO';
   setModeChip('Demo 3D','');
@@ -1467,7 +1469,8 @@ $('btnAR').addEventListener('click', function(){
       /* cpu-optimized: we need the depth values on CPU too, to learn
          where the furniture is and steer monsters around it. */
       depthSensing:{ usagePreference:['cpu-optimized'],
-                     dataFormatPreference:['float32','luminance-alpha'] } },
+                     dataFormatPreference:['float32','luminance-alpha'],
+                     depthTypeRequest:['smooth','raw'] } },
     { optionalFeatures:['local-floor','local'] },
     {}
   ];
@@ -1502,7 +1505,7 @@ function onXRSession(session){
   xrSession=session;
   var granted = session.enabledFeatures || [];
   arGrantedFeatures=granted.slice();
-  depthActive=false; centreDepth=0; diagChipText='';
+  depthActive=false; depthMatrixOk=false; centreDepth=0; diagChipText='';
   arHasDomOverlay = granted.indexOf('dom-overlay')>=0;
   /* Pick the best reference space the session actually granted, so three
      does not request one that was never enabled. */
@@ -1519,7 +1522,7 @@ function onXRSession(session){
     arHitSource=null; arHitState='idle';
     if(arAnchor && arAnchor.delete) try{ arAnchor.delete(); }catch(e){}
     arAnchor=null;
-    depthActive=false; depthOcclusion.enabled.value=0; centreDepth=0;
+    depthActive=false; depthMatrixOk=false; depthOcclusion.enabled.value=0; centreDepth=0;
     $('btnAR').disabled = !xrSupported;
     if(mode==='ar'){ toMenu(); }
   });
@@ -1620,19 +1623,18 @@ function lockArena(center, hitResult, detected){
 /* ---- Depth sensing: occlusion texture + furniture learning ----
    Converts each ARCore depth frame to metres, uploads it for the
    occlusion shader, and marks obstacle-grid cells where real surfaces
-   rise above the floor. The vertical orientation convention is
-   self-calibrated against the known floor height over the first
-   frames (floor points must land on the floor), so a flipped
-   convention can never silently invert the occlusion. */
-var depthTexW=0, depthTexH=0, depthTexData=null, depthUnpack=null;
-var depthFlipY=null, depthFlipScore=[0,0], depthFrames=0, lastObstacleScan=0, lastGridClean=0;
+   rise above the floor. Coordinates follow the spec exactly:
+   normalized view origin top-left, depth = distance from camera plane. */
+var depthTexW=0, depthTexH=0, depthTexData=null, depthTexBytes=null, depthUnpack=null;
+var depthFrames=0, lastObstacleScan=0, lastGridClean=0;
 function depthToMetres(info){
   var w=info.width, h=info.height, n=w*h;
   if(w!==depthTexW || h!==depthTexH){
-    depthTexW=w; depthTexH=h; depthTexData=new Float32Array(n);
-    var tex=new THREE.DataTexture(depthTexData, w, h, THREE.RedFormat, THREE.FloatType);
+    depthTexW=w; depthTexH=h;
+    depthTexData=new Float32Array(n); depthTexBytes=new Uint8Array(n*4);
+    var tex=new THREE.DataTexture(depthTexBytes, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.minFilter=THREE.NearestFilter; tex.magFilter=THREE.NearestFilter;
-    tex.generateMipmaps=false;
+    tex.generateMipmaps=false; tex.flipY=false;
     depthOcclusion.tex.value=tex;
   }
   var out=depthTexData, i, v;
@@ -1672,6 +1674,29 @@ function depthToMetres(info){
   diagMeta.nearPct=Math.round(near/n*100);
   diagMeta.rawScale=scale;
   diagMeta.usage=(xrSession && xrSession.depthUsage)||'—';
+  /* Occlusion copy, packed as millimetres in RG: each texel takes the
+     NEAREST valid depth in its 3x3 neighbourhood (5x5 if that is all
+     holes). Plain furniture (a grey sofa) leaves holes in the raw map
+     and the monster showed through them; this closes small holes and
+     fattens silhouettes by one texel. The raw metres in depthTexData
+     stay untouched for the diagnostic view and obstacle learning. */
+  var bytes=depthTexBytes;
+  for(var yy=0;yy<h;yy++) for(var xx=0;xx<w;xx++){
+    var best=0;
+    for(var r=1;r<=2 && !best;r++){
+      for(var dy=-r;dy<=r;dy++){
+        var sy=yy+dy; if(sy<0||sy>=h) continue;
+        for(var dx=-r;dx<=r;dx++){
+          var sx=xx+dx; if(sx<0||sx>=w) continue;
+          var sv=out[sy*w+sx];
+          if(sv && (!best || sv<best)) best=sv;
+        }
+      }
+    }
+    var mm=Math.min(65535, Math.round(best*1000));
+    var o=(yy*w+xx)*4;
+    bytes[o]=mm&255; bytes[o+1]=(mm>>8)&255; bytes[o+2]=0; bytes[o+3]=255;
+  }
   depthOcclusion.tex.value.needsUpdate=true;
   return out;
 }
@@ -1691,14 +1716,24 @@ function processDepth(frame, refSpace){
     if(cd>0.15 && cd<12){ centreDepth=cd; centreDepthAt=elapsed; }
   }catch(e){}
   var metres=depthToMetres(info);
+  /* normDepthBufferFromNormView is an XRRigidTransform: its matrix is a
+     column-major Float32Array in .matrix. Reading it as a DOMMatrix
+     (m11, m12, ...) gave undefined -> a NaN matrix -> the occlusion
+     shader and the obstacle learning silently never applied, while
+     centre-depth shooting (getDepthInMeters, no matrix needed) worked.
+     That mismatch was the whole bug. */
   var m=info.normDepthBufferFromNormView;
+  depthMatrixOk=false;
   if(m){
-    if(m.toFloat32Array) depthOcclusion.matrix.value.fromArray(m.toFloat32Array());
-    else depthOcclusion.matrix.value.set(
+    if(m.matrix && m.matrix.length>=16) depthOcclusion.matrix.value.fromArray(m.matrix);
+    else if(m.toFloat32Array) depthOcclusion.matrix.value.fromArray(m.toFloat32Array());
+    else if(m.m11!=null) depthOcclusion.matrix.value.set(
       m.m11,m.m12,m.m13,m.m14, m.m21,m.m22,m.m23,m.m24,
       m.m31,m.m32,m.m33,m.m34, m.m41,m.m42,m.m43,m.m44);
+    var els=depthOcclusion.matrix.value.elements;
+    depthMatrixOk=true;
+    for(var ei=0;ei<16;ei++) if(!isFinite(els[ei])) depthMatrixOk=false;
   }
-  renderer.getDrawingBufferSize(depthOcclusion.resolution.value);
   var floorEst=(arPhase==='locked')?floorY
     :((arRefSpaceType==='local-floor')?0:playerPos.y-1.45);
   var tp=pose.transform.position, to=pose.transform.orientation;
@@ -1708,7 +1743,7 @@ function processDepth(frame, refSpace){
   _depthInv.copy(depthOcclusion.matrix.value).invert();
   var w=info.width, h=info.height;
   var stepX=Math.max(1,Math.floor(w/56)), stepY=Math.max(1,Math.floor(h/42));
-  var scanObstacles = depthFlipY!==null && elapsed-lastObstacleScan>0.12;
+  var scanObstacles = depthMatrixOk && elapsed-lastObstacleScan>0.12;
   if(scanObstacles) lastObstacleScan=elapsed;
   for(var y=0;y<h;y+=stepY) for(var x=0;x<w;x+=stepX){
     var d=metres[y*w+x];
@@ -1716,20 +1751,11 @@ function processDepth(frame, refSpace){
     _depthPt.set((x+0.5)/w,(y+0.5)/h,0).applyMatrix4(_depthInv);
     var nx=_depthPt.x, ny=_depthPt.y;
     if(nx<0||nx>1||ny<0||ny>1) continue;
-    if(depthFlipY===null){
-      /* Score both vertical conventions: real floor points must land
-         on the floor, not on the ceiling. */
-      for(var hyp=0;hyp<2;hyp++){
-        var ndcY=hyp?2*ny-1:1-2*ny;
-        _depthPt.set((2*nx-1)*d/p00, ndcY*d/p11, -d)
-          .applyQuaternion(viewerQ).add(viewerPos);
-        if(Math.abs(_depthPt.y-floorEst)<0.2) depthFlipScore[hyp]+=2;
-        else if(_depthPt.y<floorEst-0.35 || _depthPt.y>floorEst+2.4) depthFlipScore[hyp]-=1;
-      }
-      continue;
-    }
     if(!scanObstacles) break;
-    var ndcY2=depthFlipY?2*ny-1:1-2*ny;
+    /* ny is top-origin (spec): NDC y = 1-2*ny. Depth is distance from
+       the camera plane, so the view-space point is (ndcX*d/p00,
+       ndcY*d/p11, -d). */
+    var ndcY2=1-2*ny;
     _depthPt.set((2*nx-1)*d/p00, ndcY2*d/p11, -d)
       .applyQuaternion(viewerQ).add(viewerPos);
     var height=_depthPt.y-floorEst;
@@ -1744,14 +1770,7 @@ function processDepth(frame, refSpace){
     if(cell){ cell.h=Math.max(cell.h,height); cell.hits++; cell.last=elapsed; }
     else obstacleGrid.set(key,{h:height,hits:1,last:elapsed});
   }
-  if(depthFlipY===null){
-    var total=depthFlipScore[0]+depthFlipScore[1];
-    if((depthFrames>40 && total>60) || depthFrames>300){
-      depthFlipY=(depthFlipScore[1]>depthFlipScore[0])?1:0;
-      depthOcclusion.flipY.value=depthFlipY;
-    }
-  }
-  depthOcclusion.enabled.value=(depthFlipY!==null)?1:0;
+  depthOcclusion.enabled.value=depthMatrixOk?1:0;
   updateDepthChip();
   if(elapsed-lastGridClean>5){
     lastGridClean=elapsed;
