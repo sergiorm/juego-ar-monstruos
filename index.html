@@ -93,11 +93,28 @@
   #fireBtn:disabled { filter:grayscale(.7) brightness(.7); }
 
   #indicators { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
-  .ind {
-    position:absolute; width:0; height:0; opacity:0;
+  /* v10: each indicator is an arrow plus a distance pill («2,4 m»), so
+     a monster you cannot see still tells you how far away it is. Red
+     arrow = off-screen; amber arrow pointing down = on-screen but
+     hidden behind furniture/a wall, marking where it is. */
+  .ind { position:absolute; width:0; height:0; opacity:0; pointer-events:none; }
+  .indArrow {
+    position:absolute; left:-11px; top:-9px; width:0; height:0;
     border-left:11px solid transparent; border-right:11px solid transparent;
     border-bottom:18px solid #ff5a4e; filter:drop-shadow(0 1px 4px rgba(0,0,0,.8));
   }
+  .ind.occluded .indArrow { border-bottom-color:#ffb03a; }
+  .indDist {
+    position:absolute; left:0; top:13px; transform:translateX(-50%);
+    padding:1px 7px; border-radius:999px; white-space:nowrap;
+    font-size:12px; font-weight:800; font-variant-numeric:tabular-nums;
+    background:rgba(8,16,22,.78); border:1px solid rgba(255,255,255,.45); color:#fff;
+    text-shadow:0 1px 3px rgba(0,0,0,.8);
+  }
+  .ind.near .indDist { border-color:#ff5a4e; color:#ffd9d4; background:rgba(90,16,14,.85); }
+  .ind.near .indArrow { animation:indPulse .7s ease-in-out infinite alternate; }
+  @keyframes indPulse { from { opacity:.65; } to { opacity:1; } }
+  @media (prefers-reduced-motion: reduce){ .ind.near .indArrow { animation:none; } }
   #modeChip {
     position:absolute; left:12px; top:calc(74px + env(safe-area-inset-top,0px));
     padding:3px 9px; border-radius:999px; pointer-events:none;
@@ -231,7 +248,7 @@
     <div id="depthReadout">…</div>
     <div class="dpLegend"></div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v9</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v10</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -252,7 +269,7 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
     <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil para apuntar.</div>
@@ -279,7 +296,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -289,7 +306,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v9</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v10</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -321,8 +338,12 @@
    valores inválidos, así que el mueble bloqueaba el disparo pero nunca
    tapaba al monstruo ni le cortaba el paso · v9 textos mínimos en
    pantalla (profundidad y modo en una línea corta), para que las
-   capturas salgan limpias. */
-var GAME_VERSION = 'v9';
+   capturas salgan limpias · v10 los escondidos ya no se quedan
+   quietos: recuerdan dónde te vieron, buscan rutas (A*) alrededor de
+   los muebles y si pasa mucho tiempo te huelen; la flecha de enemigo
+   no visible lleva la distancia en metros y también marca a los que
+   están en pantalla pero tapados por un mueble o una pared. */
+var GAME_VERSION = 'v10';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -681,6 +702,124 @@ function escapeDirection(m){
   }
   m.escapeDir=best; m.escapeUntil=elapsed+0.6;
   return best;
+}
+/* ---- Pathfinding (v10): A* over the learned obstacle grid ----
+   The old steering only probed half a metre ahead, so a monster that
+   lost sight of the player behind a sofa or a wall dithered in front
+   of the furniture and never came around. Now it plans a real route
+   around the cells it knows are furniture (unknown cells count as
+   free; the grid keeps learning as the player looks around). If the
+   goal is sealed off by learned cells, it returns the route to the
+   closest reachable cell instead of giving up. */
+function cellBlockedFor(m, ix, iz){
+  if(mode==='ar'){
+    /* Inflate by one cell: the monster's body needs ~0.3 m of clearance
+       from a furniture cell centre, not just its own cell free. */
+    for(var dx=-1;dx<=1;dx++) for(var dz=-1;dz<=1;dz++){
+      var cell=obstacleGrid.get((ix+dx)+','+(iz+dz));
+      if(cell && cell.hits>=2 && elapsed-cell.last<=45 && cell.h>m.clearance) return true;
+    }
+    return false;
+  }
+  return obstacleHeightAt((ix+0.5)*OBST_CELL,(iz+0.5)*OBST_CELL,0.16) > m.clearance;
+}
+function findPath(m, tx, tz){
+  if(mode==='cam') return null;
+  var sx=m.group.position.x, sz=m.group.position.z;
+  var ix0=Math.floor((Math.min(sx,tx)-1.7)/OBST_CELL), ix1=Math.floor((Math.max(sx,tx)+1.7)/OBST_CELL);
+  var iz0=Math.floor((Math.min(sz,tz)-1.7)/OBST_CELL), iz1=Math.floor((Math.max(sz,tz)+1.7)/OBST_CELL);
+  var W=ix1-ix0+1, H=iz1-iz0+1;
+  if(W<2||H<2||W>110||H>110) return null;
+  var startIx=Math.floor(sx/OBST_CELL)-ix0, startIz=Math.floor(sz/OBST_CELL)-iz0;
+  var goalIx=Math.max(0,Math.min(W-1,Math.floor(tx/OBST_CELL)-ix0));
+  var goalIz=Math.max(0,Math.min(H-1,Math.floor(tz/OBST_CELL)-iz0));
+  var N=W*H, start=startIz*W+startIx, goal=goalIz*W+goalIx;
+  var gS=new Float32Array(N), fS=new Float32Array(N), came=new Int32Array(N), closed=new Uint8Array(N);
+  for(var i=0;i<N;i++){ gS[i]=Infinity; fS[i]=Infinity; came[i]=-1; }
+  function heur(ix,iz){
+    var dx=Math.abs(ix-goalIx), dz=Math.abs(iz-goalIz);
+    return Math.max(dx,dz)+0.4142*Math.min(dx,dz);
+  }
+  var heap=[], inHeap=new Uint8Array(N);
+  function hPush(n){ heap.push(n); inHeap[n]=1; var c=heap.length-1;
+    while(c>0){ var p=(c-1)>>1; if(fS[heap[p]]<=fS[heap[c]]) break;
+      var t=heap[p]; heap[p]=heap[c]; heap[c]=t; c=p; } }
+  function hPop(){ var top=heap[0], last=heap.pop(); inHeap[top]=0;
+    if(heap.length){ heap[0]=last; var c=0;
+      for(;;){ var l=c*2+1, r=l+1, s=c;
+        if(l<heap.length&&fS[heap[l]]<fS[heap[s]]) s=l;
+        if(r<heap.length&&fS[heap[r]]<fS[heap[s]]) s=r;
+        if(s===c) break; var t=heap[s]; heap[s]=heap[c]; heap[c]=t; c=s; } }
+    return top; }
+  gS[start]=0; fS[start]=heur(startIx,startIz); hPush(start);
+  var best=start, bestH=fS[start], found=false, guard=0;
+  var DIRS=[[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[-1,-1,1.4142]];
+  while(heap.length && guard++<N*2){
+    var cur=hPop();
+    if(closed[cur]) continue;
+    closed[cur]=1;
+    if(cur===goal){ found=true; best=cur; break; }
+    var cx=cur%W, cz=(cur/W)|0, ch=heur(cx,cz);
+    if(ch<bestH){ bestH=ch; best=cur; }
+    for(var d=0;d<8;d++){
+      var nx=cx+DIRS[d][0], nz=cz+DIRS[d][1];
+      if(nx<0||nz<0||nx>=W||nz>=H) continue;
+      var ni=nz*W+nx;
+      if(closed[ni]) continue;
+      if(ni!==start && cellBlockedFor(m, ix0+nx, iz0+nz)) continue;
+      if(d>=4){ /* no cutting corners through furniture */
+        if(cellBlockedFor(m, ix0+cx+DIRS[d][0], iz0+cz) &&
+           cellBlockedFor(m, ix0+cx, iz0+cz+DIRS[d][1])) continue;
+      }
+      var ng=gS[cur]+DIRS[d][2];
+      if(ng<gS[ni]-1e-6){
+        gS[ni]=ng; fS[ni]=ng+heur(nx,nz); came[ni]=cur;
+        if(!inHeap[ni]) hPush(ni);
+        else { /* decreased key: re-sift by pushing a duplicate guard */
+          hPush(ni); }
+      }
+    }
+  }
+  if(best===start && !found) return null;
+  var pts=[], node=best;
+  while(node!==-1 && node!==start){
+    pts.push({x:(ix0+(node%W)+0.5)*OBST_CELL, z:(iz0+((node/W)|0)+0.5)*OBST_CELL});
+    node=came[node];
+  }
+  pts.reverse();
+  if(found) pts.push({x:tx, z:tz});
+  /* Smooth: drop waypoints the monster can walk to directly. */
+  var smooth=[], from={x:sx,z:sz};
+  for(var s=0;s<pts.length;s++){
+    var lastOk=s;
+    for(var e=pts.length-1;e>s;e--){
+      if(lineClear(m, from, pts[e])){ lastOk=e; break; }
+    }
+    smooth.push(pts[lastOk]); from=pts[lastOk]; s=lastOk;
+  }
+  return smooth.length?smooth:null;
+}
+/* Where a monster that cannot see the player should search next:
+   a spot around the player it can actually reach and see them from,
+   so it comes around the furniture instead of pressing against it.
+   The ring shrinks the longer it has been searching: it is smelling
+   you out, so hiding forever does not stall the wave. */
+function pickSearchSpot(m){
+  var ring=Math.max(0.95, 1.9-Math.max(0,m.unseenFor-6)*0.09);
+  var best=null, bestScore=1e9;
+  for(var i=0;i<14;i++){
+    var ang=(i/14)*Math.PI*2 + m.phase;
+    var r=ring*(0.8+((i*37)%10)/25);
+    var x=playerPos.x+Math.sin(ang)*r, z=playerPos.z+Math.cos(ang)*r;
+    if(mode==='demo'){ x=Math.max(-4.9,Math.min(4.9,x)); z=Math.max(-3.9,Math.min(3.9,z)); }
+    if(blockedFor(m,x,z,0.26)) continue;
+    var dMon=Math.hypot(x-m.group.position.x, z-m.group.position.z);
+    var score=dMon + (lineClear(m,{x:x,z:z},playerPos)?0:2.2);
+    if(score<bestScore){ bestScore=score; best={x:x,z:z}; }
+  }
+  if(best){ m.searchX=best.x; m.searchZ=best.z; }
+  else { m.searchX=playerPos.x; m.searchZ=playerPos.z; }
+  m.searchUntil=elapsed+4.5;
 }
 var floorHitPos = null, lastHitResult = null, hitStableFor = 0, calibTimer = 0, lockedAt = -10;
 function setModeChip(text, cls){
@@ -1050,6 +1189,12 @@ function spawnMonster(preview){
     dmg:T.dmg, score:T.score, fly:T.fly,
     phase:Math.random()*Math.PI*2, attackCd:0.8, flash:0, dead:0, preview:!!preview,
     seesPlayer:true, sniffCd:2+Math.random()*2, sniffT:0,
+    /* v10 search memory: last place it saw you, how long it has been
+       searching, its current route and anti-stuck bookkeeping. */
+    lastSeenX:playerPos.x, lastSeenZ:playerPos.z, unseenFor:0,
+    path:null, pathI:0, pathTx:0, pathTz:0, replanAt:0,
+    searchX:playerPos.x, searchZ:playerPos.z, searchUntil:0,
+    stuckT:0, checkX:px, checkZ:pz, unstickUntil:0, unstickAng:0, flipAt:0,
     /* AR/demo: feet on the floor plane. Camera: deliberately floating at
        chest height over the image, with no floor contact at all. */
     grounded: mode!=='cam',
@@ -1868,32 +2013,63 @@ window.addEventListener('resize', function(){
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-/* ---- Off-screen indicators ---- */
+/* ---- Enemy indicators (v10: arrow + distance) ----
+   Shown for every monster you cannot actually see: off-screen (red
+   arrow at the edge pointing its way) and on-screen but hidden behind
+   furniture or a wall (amber arrow pointing down at where it is).
+   The pill under the arrow is its distance from you in metres, so
+   «the arrow says it is there but I can't see it» still tells you
+   whether it is 1 m away behind the sofa or 4 m away in the hall,
+   and whether that number is shrinking as it searches for you. */
 var indEls=[];
 for(var ii=0;ii<8;ii++){
   var d=document.createElement('div'); d.className='ind';
-  $('indicators').appendChild(d); indEls.push(d);
+  var ar=document.createElement('div'); ar.className='indArrow';
+  var ds=document.createElement('div'); ds.className='indDist';
+  d.appendChild(ar); d.appendChild(ds);
+  $('indicators').appendChild(d);
+  indEls.push({root:d, arrow:ar, dist:ds, label:''});
 }
-var _v=new THREE.Vector3(), _inv=new THREE.Quaternion();
+var _v=new THREE.Vector3(), _vp=new THREE.Vector3(), _inv=new THREE.Quaternion();
 function updateIndicators(){
   var shown=0;
+  var W=window.innerWidth, H=window.innerHeight, cx=W/2, cy=H/2;
   camera.getWorldQuaternion(_inv); _inv.invert();
   for(var i=0;i<monsters.length && shown<indEls.length;i++){
     var m=monsters[i]; if(m.dead||m.preview) continue;
-    _v.copy(m.group.position).add(new THREE.Vector3(0,0.8,0)).sub(playerPos).applyQuaternion(_inv);
-    var onScreen = _v.z<-0.5 && Math.abs(_v.x/-_v.z)<0.85 && Math.abs(_v.y/-_v.z)<0.8;
-    if(onScreen) continue;
-    var ang=Math.atan2(_v.x, -_v.z);           // 0 = ahead, + = right
-    if(_v.z>0) ang = Math.PI - ang;            // behind
+    var dx=m.group.position.x-playerPos.x, dz=m.group.position.z-playerPos.z;
+    var distM=Math.hypot(dx,dz);
+    _v.copy(m.group.position); _v.y+=0.8;
+    _vp.copy(_v).project(camera);
+    _v.sub(playerPos).applyQuaternion(_inv);
+    var inFront=_v.z<-0.3;
+    var onScreen=inFront && Math.abs(_vp.x)<0.94 && Math.abs(_vp.y)<0.94;
+    var occluded=!m.seesPlayer && mode!=='cam';
+    if(onScreen && !occluded) continue;   /* you can see it: no marker */
+    var x, y, rot;
+    if(onScreen){
+      /* Tapado pero en pantalla: marca el sitio, flecha hacia abajo. */
+      x=Math.max(36,Math.min(W-36,(_vp.x*0.5+0.5)*W));
+      y=Math.max(120,Math.min(H-120,(-_vp.y*0.5+0.5)*H-44));
+      rot=Math.PI;
+    } else {
+      var ang=Math.atan2(_v.x, -_v.z);           // 0 = ahead, + = right
+      if(_v.z>0) ang = Math.PI - ang;            // behind
+      var rx=Math.min(cx-42, 300), ry=Math.min(cy-110, 300);
+      x=cx+Math.sin(ang)*rx; y=cy-Math.cos(ang)*ry*0.72;
+      y=Math.max(120,Math.min(H-130,y));
+      rot=ang;
+    }
     var el=indEls[shown++];
-    var cx=window.innerWidth/2, cy=window.innerHeight/2;
-    var rx=Math.min(cx-34, 300), ry=Math.min(cy-90, 300);
-    var x=cx+Math.sin(ang)*rx, y=cy-Math.cos(ang)*ry*0.72;
-    el.style.opacity='0.95';
-    el.style.left=(x-11)+'px'; el.style.top=(y-9)+'px';
-    el.style.transform='rotate('+ang+'rad)';
+    el.root.style.opacity='0.97';
+    el.root.style.left=x+'px'; el.root.style.top=y+'px';
+    el.arrow.style.transform='rotate('+rot+'rad)';
+    el.root.classList.toggle('occluded', onScreen);
+    el.root.classList.toggle('near', distM<1.4);
+    var label=distM.toFixed(1).replace('.',',')+' m';
+    if(el.label!==label){ el.label=label; el.dist.textContent=label; }
   }
-  for(var j=shown;j<indEls.length;j++) indEls[j].style.opacity='0';
+  for(var j=shown;j<indEls.length;j++) indEls[j].root.style.opacity='0';
 }
 
 /* ---- Reticle lock-on tint ---- */
@@ -2012,17 +2188,27 @@ function step(dt, frame){
          Hidden = they slow to a prowl and stop to sniff around, so
          hiding is something you can watch working. */
       m.seesPlayer = lineClear(m, m.group.position, playerPos);
-      if(m.seesPlayer) seenBy++; else hiddenFrom++;
-      if(!m.seesPlayer && dist>1.05 && m.emerge<=0){
+      if(m.seesPlayer){
+        seenBy++;
+        m.lastSeenX=playerPos.x; m.lastSeenZ=playerPos.z; m.unseenFor=0;
+        m.searchUntil=0;
+      } else {
+        hiddenFrom++;
+        m.unseenFor+=dt;
+      }
+      /* Sniffing pauses only while the trail is fresh; after a few
+         seconds it stops posing and actively searches (v10), so a
+         hidden monster no longer stands still forever. */
+      if(!m.seesPlayer && dist>1.05 && m.emerge<=0 && m.unseenFor<5){
         m.sniffCd-=dt;
         if(m.sniffCd<=0){
-          m.sniffT=1.15; m.sniffCd=3.2+Math.random()*2.2;
+          m.sniffT=0.8; m.sniffCd=4.2+Math.random()*2.4;
           if(elapsed-lastSniffAt>2.4){
             lastSniffAt=elapsed;
             floater(m.group.position.clone().add(new THREE.Vector3(0,1.35*m.fullScale,0)), '?', '#ffe9a8');
           }
         }
-      } else if(m.seesPlayer){ m.sniffT=0; }
+      } else if(m.seesPlayer || m.unseenFor>=5){ m.sniffT=0; }
       if(m.sniffT>0) m.sniffT-=dt;
       if(m.emerge>0){
         m.emerge-=dt;
@@ -2041,11 +2227,39 @@ function step(dt, frame){
           if(!blockedFor(m,bx,bz,0.22)){ m.group.position.x=bx; m.group.position.z=bz; }
         }
       } else {
+        /* Where is it heading? (v10) If it sees you, straight at you.
+           If not, first to the last place it saw you; once there (or
+           after a few seconds) it searches spots around you that it
+           can reach and see you from, coming around the furniture. */
+        var px=m.group.position.x, pz=m.group.position.z;
+        var tx, tz;
+        if(m.seesPlayer){ tx=playerPos.x; tz=playerPos.z; }
+        else if(m.unseenFor<6 && Math.hypot(m.lastSeenX-px,m.lastSeenZ-pz)>0.45){
+          tx=m.lastSeenX; tz=m.lastSeenZ;
+        } else {
+          if(elapsed>m.searchUntil ||
+             Math.hypot(m.searchX-px,m.searchZ-pz)<0.3) pickSearchSpot(m);
+          tx=m.searchX; tz=m.searchZ;
+        }
+        /* Plan (or refresh) a route around the known furniture. */
+        if(mode!=='cam' && (!m.path || elapsed>=m.replanAt ||
+           Math.hypot(tx-m.pathTx,tz-m.pathTz)>0.6)){
+          m.path=lineClear(m,m.group.position,{x:tx,z:tz}) ? [] : (findPath(m,tx,tz)||[]);
+          m.pathI=0;
+          m.pathTx=tx; m.pathTz=tz;
+          m.replanAt=elapsed+0.8+Math.random()*0.35;
+        }
+        var wx=tx, wz=tz;
+        if(m.path && m.path.length){
+          while(m.pathI<m.path.length-1 &&
+                Math.hypot(m.path[m.pathI].x-px,m.path[m.pathI].z-pz)<0.2) m.pathI++;
+          wx=m.path[m.pathI].x; wz=m.path[m.pathI].z;
+        }
+        var desired=Math.atan2(wx-px,wz-pz);
+        if(elapsed<m.unstickUntil) desired=m.unstickAng;
         /* Steer around furniture: probe candidate headings (preferring
            the side already chosen, so it commits to going around one
            end of the sofa instead of dithering in front of it). */
-        var desired=Math.atan2(toPlayer.x,toPlayer.z);
-        var px=m.group.position.x, pz=m.group.position.z;
         var chosen=null;
         if(blockedFor(m,px,pz,0.22)){
           chosen=escapeDirection(m);
@@ -2061,7 +2275,9 @@ function step(dt, frame){
             if(blockedFor(m,qx,qz,m.radius*0.85)) continue;
             if(!lineClear(m,m.group.position,{x:qx,z:qz})) continue;
             chosen=new THREE.Vector3(dirX,0,dirZ);
-            m.avoidSide=(offsets[oi]===0)?0:(offsets[oi]>0?1:-1);
+            /* Keep the chosen side even on a straight step, so the
+               next piece of furniture is rounded the same way. */
+            if(offsets[oi]!==0) m.avoidSide=(offsets[oi]>0?1:-1);
             break;
           }
         }
@@ -2070,10 +2286,15 @@ function step(dt, frame){
              for the gap, instead of walking through. */
           if(!m.avoidSide) m.avoidSide=(m.phase>Math.PI)?1:-1;
           var tang=desired+m.avoidSide*Math.PI/2;
-          var tx=px+Math.sin(tang)*0.5, tz=pz+Math.cos(tang)*0.5;
-          if(!blockedFor(m,tx,tz,m.radius*0.85))
+          var gx=px+Math.sin(tang)*0.5, gz=pz+Math.cos(tang)*0.5;
+          if(!blockedFor(m,gx,gz,m.radius*0.85))
             chosen=new THREE.Vector3(Math.sin(tang),0,Math.cos(tang));
-          else m.avoidSide=-m.avoidSide;
+          else if(elapsed>m.flipAt){
+            /* Flip at most twice a second: flipping every frame just
+               vibrated in place against the furniture. */
+            m.avoidSide=-m.avoidSide; m.flipAt=elapsed+0.5;
+            m.path=null; m.replanAt=0;
+          }
         }
         if(chosen){
           // separation from other monsters, without shoving into furniture
@@ -2085,7 +2306,10 @@ function step(dt, frame){
           }
           chosen.normalize();
           var prevX=px, prevZ=pz, wasBlocked=blockedFor(m,px,pz,0.22);
-          var speedNow = m.sniffT>0 ? 0 : m.speed*(m.seesPlayer?1:0.42);
+          /* Searching speed rises the longer you stay hidden: prowl
+             at first, near-full pace once it has your scent. */
+          var speedNow = m.sniffT>0 ? 0 :
+            m.speed*(m.seesPlayer?1:Math.min(0.95,0.55+m.unseenFor*0.03));
           m.group.position.x+=chosen.x*speedNow*dt;
           m.group.position.z+=chosen.z*speedNow*dt;
           if(mode==='demo'){
@@ -2098,6 +2322,23 @@ function step(dt, frame){
             else if(!blockedFor(m,prevX,m.group.position.z,0.22)) m.group.position.x=prevX;
             else { m.group.position.x=prevX; m.group.position.z=prevZ; }
           }
+        }
+        /* Anti-stuck (v10): if it barely moved for over a second while
+           trying to walk, break sideways along the furniture and
+           replan, instead of pressing against it forever. */
+        m.stuckT+=dt;
+        if(m.stuckT>1.3){
+          var moved=Math.hypot(m.group.position.x-m.checkX,
+                               m.group.position.z-m.checkZ);
+          if(moved<0.1 && m.sniffT<=0 && elapsed>=m.unstickUntil){
+            if(!m.avoidSide) m.avoidSide=(m.phase>Math.PI)?1:-1;
+            m.avoidSide=-m.avoidSide;
+            m.unstickAng=desired+m.avoidSide*Math.PI/2;
+            m.unstickUntil=elapsed+0.9;
+            m.path=null; m.replanAt=0; m.sniffT=0;
+            if(!m.seesPlayer) pickSearchSpot(m);
+          }
+          m.stuckT=0; m.checkX=m.group.position.x; m.checkZ=m.group.position.z;
         }
       }
     }
