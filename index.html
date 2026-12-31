@@ -182,6 +182,17 @@
   #depthBtn.on { border-color:#35d3f4; color:#8feaff; background:rgba(20,70,90,.75); }
   #dmgVin { position:absolute; inset:0; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, transparent 46%, rgba(255,40,30,.55) 100%); transition:opacity .45s ease; }
+  /* v13: blood on the lens. #bloodVin creeps in as HP falls and stays;
+     .splat are individual splatters thrown by each bite, biased to the
+     side the attacker is on, dripping down and fading. The layer sits
+     under the HUD so buttons and the reticle stay readable. */
+  #bloodVin { position:absolute; inset:0; pointer-events:none; opacity:0;
+    background:radial-gradient(ellipse at center, transparent 42%, rgba(110,4,10,.72) 100%);
+    transition:opacity .6s ease; }
+  #bloodFx { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+  .splat { position:absolute; pointer-events:none; background-repeat:no-repeat;
+    background-position:center; background-size:contain; will-change:opacity,margin-top; }
+  @media (prefers-reduced-motion: reduce){ .splat { transition:opacity .8s ease !important; } }
   #floaters { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
   .floater { position:absolute; transform:translate(-50%,-50%); font-weight:900; font-size:20px; color:#ffd34d;
     text-shadow:0 1px 6px rgba(0,0,0,.85); animation:floatUp .9s ease-out forwards; }
@@ -231,6 +242,8 @@
 <div id="overlay">
   <canvas id="depthCanvas" width="144" height="256"></canvas>
   <div id="dmgVin"></div>
+  <div id="bloodVin"></div>
+  <div id="bloodFx"></div>
   <div id="indicators"></div>
   <div id="topbar">
     <div class="stat" id="hpWrap">
@@ -248,7 +261,7 @@
     <div id="depthReadout">…</div>
     <div class="dpLegend"></div>
   </div>
-  <div class="versionBadge js-version" id="hudVersion">Versión v12</div>
+  <div class="versionBadge js-version" id="hudVersion">Versión v13</div>
   <div id="banner"></div>
   <div id="calibHint"></div>
   <div id="reticle"><div class="ring"></div><div class="dot"></div>
@@ -269,8 +282,8 @@
 <div class="panelWrap" id="startWrap">
   <div class="panel">
     <h1>Monstruos en <span class="accent">tu casa</span></h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
-    <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan.</p>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v13</span></div>
+    <p>Apunta con la mira central y dispara antes de que te alcancen. Escóndete tras los muebles: te tapan y los frenan. Sube el volumen: sus gruñidos suenan más fuerte al acercarse y por el lado que vienen.</p>
     <div class="howto">
       <div><b>1 · Mira</b>Gira el móvil para apuntar.</div>
       <div><b>2 · Dispara</b>Botón FUEGO. A los ojos, daño doble.</div>
@@ -296,7 +309,7 @@
 <div class="panelWrap hidden" id="pauseWrap">
   <div class="panel">
     <h1>Pausa</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v13</span></div>
     <p id="pauseInfo">Respira. Los monstruos esperan.</p>
     <button class="modeBtn primary" id="btnResume"><b>Seguir jugando</b></button>
     <button class="modeBtn" id="btnQuit"><b>Salir al menú</b></button>
@@ -306,7 +319,7 @@
 <div class="panelWrap hidden" id="endWrap">
   <div class="panel">
     <h1 id="endTitle">Te han pillado</h1>
-    <div class="versionRow"><span class="versionBadge js-version">Versión v12</span></div>
+    <div class="versionRow"><span class="versionBadge js-version">Versión v13</span></div>
     <p id="endText">La casa vuelve a ser suya… por ahora.</p>
     <div id="endStats">
       <div><div class="v" id="endScore">0</div><div class="l">Puntos</div></div>
@@ -348,8 +361,13 @@
    muerde, y voladores de la misma familia con alas de murciélago ·
    v12 más pequeños en casa: terrestres un 30 % menos y voladores un
    25 % menos (en interior tapaban media habitación); el bruto se
-   queda grande, que para eso es el jefe de la oleada. */
-var GAME_VERSION = 'v12';
+   queda grande, que para eso es el jefe de la oleada · v13 sonido
+   espacial y sangre: cada monstruo gruñe como un zombi con volumen y
+   balance estéreo según su distancia y el lado por el que viene
+   (tras un mueble suena amortiguado), y cuando te muerde salpica
+   sangre en la pantalla hacia su lado, con quejido de dolor humano
+   y viñeta sangrienta que se queda si te queda poca vida. */
+var GAME_VERSION = 'v13';
 Array.prototype.forEach.call(document.querySelectorAll('.js-version'), function(el){
   el.textContent = 'Versión ' + GAME_VERSION;
 });
@@ -1281,6 +1299,7 @@ var AC=null;
 function audio(){
   if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
   if(AC && AC.state==='suspended') AC.resume();
+  if(AC && !_growlBuf){ try{ growlBuffer(AC); }catch(e){} }
   return AC;
 }
 function tone(freq0, freq1, dur, type, vol, delay){
@@ -1302,6 +1321,269 @@ function noiseBurst(dur, vol, freq){
   var gn=ac.createGain(); gn.gain.value=vol||0.15;
   src.connect(f); f.connect(gn); gn.connect(ac.destination); src.start();
 }
+/* ---- v13: spatial zombie growls ----
+   Every living monster owns a voice: a looped guttural growl (synthesised
+   once into a shared buffer, pitch-shifted per type) through a lowpass,
+   a gain and a stereo panner. updateMonsterAudio() re-aims gain, pan and
+   muffling from the monster's real position relative to the camera, so
+   it sounds louder as it closes in, from the left or the right as it
+   comes around you, duller behind you and muffled behind furniture.
+   Best with headphones; on the phone speaker the volume cue still works. */
+var _master=null, _growlBuf=null;
+function masterOut(){
+  var ac=audio(); if(!ac) return null;
+  if(!_master){
+    _master=ac.createGain(); _master.gain.value=0.9;
+    var comp=ac.createDynamicsCompressor();
+    comp.threshold.value=-18; comp.ratio.value=6;
+    _master.connect(comp); comp.connect(ac.destination);
+  }
+  return _master;
+}
+function growlBuffer(ac){
+  if(_growlBuf) return _growlBuf;
+  var dur=3.8, sr=ac.sampleRate, n=Math.floor(sr*dur);
+  var buf=ac.createBuffer(1,n,sr), d=buf.getChannelData(0);
+  var phase=0, noiseLp=0, peak=0.001, i, t;
+  function swell(t,a,b){ if(t<a||t>b) return 0; var x=(t-a)/(b-a);
+    return Math.sin(x*Math.PI)*Math.sin(x*Math.PI); }
+  for(i=0;i<n;i++){
+    t=i/sr;
+    /* Two groan swells per loop with breathing gaps between them, so a
+       roomful of monsters moans in turns instead of droning in unison. */
+    var env=Math.min(1, swell(t,0.12,1.55)+0.85*swell(t,1.95,3.62));
+    var f0=62+13*Math.sin(2*Math.PI*0.23*t+1)+6*Math.sin(2*Math.PI*1.7*t)
+           -9*swell(t,1.1,1.55)-7*swell(t,3.1,3.62);
+    phase+=2*Math.PI*f0/sr;
+    var s=Math.sin(phase)*0.55+Math.sin(2*phase)*0.32
+         +Math.sin(3*phase+0.4)*0.22+Math.sin(5*phase)*0.11
+         +Math.sin(phase*0.5)*0.36;              /* subharmonic rumble */
+    var am=0.72+0.28*Math.sin(2*Math.PI*23*t+Math.sin(2*Math.PI*3.1*t)*2);
+    noiseLp+=(Math.random()*2-1-noiseLp)*0.12;    /* breath, lowpassed */
+    var v=Math.tanh((s*am+noiseLp*0.55)*env*1.2);
+    d[i]=v; if(Math.abs(v)>peak) peak=Math.abs(v);
+  }
+  for(i=0;i<n;i++) d[i]*=0.85/peak;
+  _growlBuf=buf;
+  return buf;
+}
+function startMonsterVoice(m){
+  var ac=audio(); if(!ac || m.voice || m.preview) return;
+  try{
+    var src=ac.createBufferSource();
+    src.buffer=growlBuffer(ac); src.loop=true;
+    src.playbackRate.value=(m.type==='bruto'?0.66:(m.type==='volador'?1.38:0.94))
+                           +Math.random()*0.12;
+    var filt=ac.createBiquadFilter();
+    filt.type='lowpass'; filt.frequency.value=700; filt.Q.value=0.6;
+    var gn=ac.createGain(); gn.gain.value=0;
+    var pan=ac.createStereoPanner ? ac.createStereoPanner() : null;
+    src.connect(filt); filt.connect(gn);
+    if(pan){ gn.connect(pan); pan.connect(masterOut()); }
+    else gn.connect(masterOut());
+    src.start(0, Math.random()*3.8);   /* random phase: moans interleave */
+    m.voice={src:src, filt:filt, gain:gn, pan:pan};
+  }catch(e){ m.voice=null; }
+}
+function stopMonsterVoice(m, fade){
+  if(!m.voice) return;
+  var v=m.voice; m.voice=null;
+  if(!AC) return;
+  try{
+    var t=AC.currentTime, f=fade||0.15;
+    v.gain.gain.cancelScheduledValues(t);
+    v.gain.gain.setTargetAtTime(0,t,f/3);
+    v.src.stop(t+f+0.1);
+  }catch(e){}
+}
+var _camQ=new THREE.Quaternion(), _right=new THREE.Vector3(),
+    _fwd=new THREE.Vector3(), _toM=new THREE.Vector3();
+function cameraRightFwd(){
+  camera.getWorldQuaternion(_camQ);
+  _right.set(1,0,0).applyQuaternion(_camQ); _right.y=0;
+  if(_right.lengthSq()<0.001) _right.set(1,0,0); _right.normalize();
+  _fwd.set(0,0,-1).applyQuaternion(_camQ); _fwd.y=0;
+  if(_fwd.lengthSq()<0.001) _fwd.set(0,0,-1); _fwd.normalize();
+}
+function updateMonsterAudio(){
+  if(!monsters.length || !AC) return;
+  cameraRightFwd();
+  for(var i=0;i<monsters.length;i++){
+    var m=monsters[i];
+    if(m.preview) continue;
+    if(!m.voice){
+      if(playing && !paused && !m.dead) startMonsterVoice(m);
+      if(!m.voice) continue;
+    }
+    if(elapsed<m.voiceAt) continue;
+    m.voiceAt=elapsed+0.09;
+    var t=AC.currentTime;
+    _toM.copy(m.group.position).sub(playerPos); _toM.y=0;
+    var dist=Math.max(0.25,_toM.length()); _toM.normalize();
+    var panV=Math.max(-1,Math.min(1,_toM.dot(_right)*1.15));
+    var behind=_toM.dot(_fwd)<0;
+    var muffled=!m.seesPlayer && mode!=='cam';
+    var vol=0.5/(1+Math.pow(dist/1.25,1.7));
+    if(m.type==='bruto') vol*=1.3; else if(m.type==='volador') vol*=0.85;
+    if(behind) vol*=0.75;
+    if(muffled) vol*=0.68;
+    if(m.emerge>0) vol*=Math.max(0,1-m.emerge/(m.emergeTotal||0.55));
+    if(!playing || paused || m.dead) vol=0;
+    var freq=380+1500*Math.exp(-dist/2.2);
+    if(behind) freq*=0.7;
+    if(muffled) freq*=0.45;
+    m.voice.gain.gain.setTargetAtTime(vol,t,0.09);
+    m.voice.filt.frequency.setTargetAtTime(freq,t,0.09);
+    if(m.voice.pan) m.voice.pan.pan.setTargetAtTime(panV,t,0.06);
+  }
+}
+/* The bite itself: a short snarl burst through the attacker's own
+   spatial chain, so it lands in the ear on its side. */
+function snarl(m){
+  if(!m || !m.voice || !AC) return;
+  try{
+    var t=AC.currentTime;
+    var src=AC.createBufferSource();
+    src.buffer=growlBuffer(AC);
+    src.playbackRate.value=(m.type==='bruto'?0.6:0.92)+Math.random()*0.15;
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(0.85,t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.55);
+    src.connect(g); g.connect(m.voice.filt);
+    src.start(t,0.25+Math.random()*0.4,0.7);
+  }catch(e){}
+}
+/* Human pain grunt: a sawtooth voice through two formant bandpasses,
+   pitch dropping as the breath goes out, plus breath noise and a low
+   body thump. Randomised a little so no two bites sound identical. */
+function painGrunt(){
+  var ac=audio(); if(!ac) return;
+  var out=masterOut(), t=ac.currentTime;
+  var f0=165+Math.random()*55, dur=0.34+Math.random()*0.14;
+  var voice=ac.createGain();
+  voice.gain.setValueAtTime(0,t);
+  voice.gain.linearRampToValueAtTime(0.55,t+0.03);
+  voice.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  var formants=[520,1150].map(function(f,i){
+    var bp=ac.createBiquadFilter();
+    bp.type='bandpass'; bp.frequency.value=f; bp.Q.value=i?2.0:1.1;
+    var fg=ac.createGain(); fg.gain.value=i?0.5:1;
+    bp.connect(fg); fg.connect(voice);
+    return bp;
+  });
+  var lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2600;
+  voice.connect(lp); lp.connect(out);
+  var o=ac.createOscillator(); o.type='sawtooth';
+  o.frequency.setValueAtTime(f0*1.28,t);
+  o.frequency.exponentialRampToValueAtTime(f0*0.6,t+dur);
+  o.connect(formants[0]); o.connect(formants[1]);
+  o.start(t); o.stop(t+dur+0.05);
+  var thump=ac.createOscillator(); thump.type='sine';
+  thump.frequency.setValueAtTime(72,t);
+  thump.frequency.exponentialRampToValueAtTime(44,t+0.22);
+  var tg=ac.createGain();
+  tg.gain.setValueAtTime(0.5,t);
+  tg.gain.exponentialRampToValueAtTime(0.001,t+0.22);
+  thump.connect(tg); tg.connect(out);
+  thump.start(t); thump.stop(t+0.25);
+  var n=Math.floor(ac.sampleRate*0.18), buf=ac.createBuffer(1,n,ac.sampleRate),
+      dd=buf.getChannelData(0);
+  for(var i=0;i<n;i++) dd[i]=(Math.random()*2-1)*(1-i/n);
+  var breath=ac.createBufferSource(); breath.buffer=buf;
+  var bf=ac.createBiquadFilter(); bf.type='bandpass'; bf.frequency.value=900; bf.Q.value=0.7;
+  var bg=ac.createGain(); bg.gain.value=0.14;
+  breath.connect(bf); bf.connect(bg); bg.connect(out);
+  breath.start(t);
+}
+/* ---- v13: blood splatter sprites ----
+   Three irregular splats painted once on canvas (blob, satellite
+   droplets, drips, a wet highlight) and thrown on the lens per bite. */
+var bloodSprites=null;
+function makeBloodSprites(){
+  if(bloodSprites) return bloodSprites;
+  bloodSprites=[];
+  var cols=['rgba(122,8,12,','rgba(74,2,6,','rgba(168,18,22,'];
+  for(var s=0;s<3;s++){
+    var c=document.createElement('canvas'); c.width=c.height=256;
+    var g=c.getContext('2d'), cx=128, cy=128, i, a, r;
+    for(i=0;i<52;i++){
+      a=Math.random()*Math.PI*2;
+      r=Math.pow(Math.random(),1.6)*56;
+      g.fillStyle=cols[i%3]+(0.5+Math.random()*0.38)+')';
+      g.beginPath();
+      g.arc(cx+Math.cos(a)*r, cy+Math.sin(a)*r,
+            7+Math.random()*21*(1-r/92), 0, Math.PI*2);
+      g.fill();
+    }
+    for(i=0;i<120;i++){
+      a=Math.random()*Math.PI*2;
+      r=40+Math.pow(Math.random(),1.35)*82;
+      g.fillStyle=cols[i%3]+(0.45+Math.random()*0.45)+')';
+      g.beginPath();
+      g.arc(cx+Math.cos(a)*r, cy+Math.sin(a)*r,
+            1.2+Math.random()*5*(1.3-r/122), 0, Math.PI*2);
+      g.fill();
+    }
+    g.lineCap='round';
+    for(i=0;i<5;i++){
+      var x=cx+(Math.random()-0.5)*95, y=cy+18+Math.random()*42,
+          len=32+Math.random()*72;
+      g.strokeStyle=cols[i%3]+'0.75)';
+      g.lineWidth=3+Math.random()*4.5;
+      g.beginPath(); g.moveTo(x,y); g.lineTo(x+(Math.random()-0.5)*7,y+len); g.stroke();
+      g.fillStyle=cols[i%3]+'0.85)';
+      g.beginPath(); g.arc(x,y+len,g.lineWidth*0.85,0,Math.PI*2); g.fill();
+    }
+    for(i=0;i<9;i++){
+      g.fillStyle='rgba(255,120,110,'+(0.10+Math.random()*0.12)+')';
+      g.beginPath();
+      g.ellipse(cx-24+Math.random()*48, cy-30+Math.random()*42,
+                3+Math.random()*8, 2+Math.random()*4, -0.6, 0, Math.PI*2);
+      g.fill();
+    }
+    bloodSprites.push(c.toDataURL());
+  }
+  return bloodSprites;
+}
+function spawnBlood(fromPos, dmg){
+  var fx=document.getElementById('bloodFx');
+  if(!fx) return;
+  var sprites=makeBloodSprites();
+  var side=0;
+  if(fromPos){
+    cameraRightFwd();
+    _toM.copy(fromPos).sub(playerPos); _toM.y=0;
+    if(_toM.lengthSq()>0.001){ _toM.normalize(); side=_toM.dot(_right); }
+  }
+  var count=5+Math.round((dmg||8)/4);
+  for(var i=0;i<count;i++){
+    var el=document.createElement('div');
+    el.className='splat';
+    var size=(i<2?105:52)+Math.random()*82;
+    el.style.width=size+'px'; el.style.height=size+'px';
+    el.style.left=Math.max(3,Math.min(97,
+      50+side*32+(Math.random()-0.5)*58))+'%';
+    el.style.top=Math.max(5,Math.min(95,
+      48+(Math.random()-0.5)*74))+'%';
+    el.style.backgroundImage='url('+sprites[i%sprites.length]+')';
+    el.style.opacity=(0.42+Math.random()*0.36).toFixed(2);
+    el.style.transform='translate(-50%,-50%) rotate('+
+      Math.round(Math.random()*360)+'deg)';
+    var life=2.6+Math.random()*1.7;
+    el.style.transition='opacity '+life.toFixed(2)+'s ease, margin-top '+
+      life.toFixed(2)+'s linear';
+    fx.appendChild(el);
+    (function(el,life){
+      requestAnimationFrame(function(){
+        el.style.marginTop=(14+Math.random()*38)+'px';
+      });
+      setTimeout(function(){ el.style.opacity='0'; }, 650+Math.random()*750);
+      setTimeout(function(){ el.remove(); }, life*1000+1000);
+    })(el,life);
+  }
+  while(fx.children.length>26) fx.removeChild(fx.firstChild);
+}
 var SFX = {
   shoot:function(){ tone(880,140,0.14,'sawtooth',0.10); noiseBurst(0.08,0.08,2400); },
   dry:function(){ tone(220,180,0.06,'square',0.06); },
@@ -1309,7 +1591,7 @@ var SFX = {
   hit:function(){ tone(300,180,0.09,'triangle',0.14); },
   crit:function(){ tone(1200,700,0.1,'square',0.1); },
   die:function(){ tone(320,45,0.45,'sawtooth',0.14); noiseBurst(0.3,0.1,500); },
-  hurt:function(){ tone(160,70,0.25,'sawtooth',0.16); noiseBurst(0.15,0.12,400); },
+  hurt:function(){ painGrunt(); },
   spawn:function(){ tone(140,320,0.3,'triangle',0.05); },
   wave:function(){ tone(196,196,0.22,'triangle',0.14); tone(262,262,0.22,'triangle',0.14,0.2); tone(392,392,0.4,'triangle',0.16,0.4); },
   over:function(){ tone(392,392,0.3,'triangle',0.14); tone(311,311,0.3,'triangle',0.14,0.32); tone(233,196,0.7,'triangle',0.16,0.64); }
@@ -1344,6 +1626,7 @@ function updateHUD(){
   $('ammoVal').innerHTML = ammo + '<small> / 12</small>';
   var bar=$('hpBar'); bar.style.width=Math.max(0,hp)+'%';
   bar.classList.toggle('low', hp<=30);
+  $('bloodVin').style.opacity = hp<42 ? ((42-hp)/42*0.6).toFixed(2) : '0';
   $('fireBtn').disabled = reloading>0;
 }
 function floater(worldPos, text, color){
@@ -1413,7 +1696,8 @@ function spawnMonster(preview){
     grounded: mode!=='cam',
     radius: T.scale*0.36, clearance: T.fly>0 ? 0.8 : 0.12, avoidSide: 0,
     emerge: preview ? 0 : (fromPortal ? 1.1 : 0.55), emergeTotal: fromPortal ? 1.1 : 0.55, fullScale: T.scale,
-    baseY: mode==='cam' ? 0.55 + T.fly*0.55 : floorY + T.fly
+    baseY: mode==='cam' ? 0.55 + T.fly*0.55 : floorY + T.fly,
+    voice:null, voiceAt:0
   };
   if(mode==='cam'){ m.parts.blob.visible=false; m.parts.ring.visible=false; }
   /* Do not spawn inside known furniture: search a small ring for a
@@ -1432,13 +1716,14 @@ function spawnMonster(preview){
   m.group.traverse(function(o){ if(o.userData.isMonsterPart) o.userData.monster=m; });
   scene.add(m.group);
   monsters.push(m);
+  if(!preview) startMonsterVoice(m);
   burst(m.group.position.clone().add(new THREE.Vector3(0,0.7*T.scale,0)), 0xa6f750, 16, 1.1);
   if(!preview) SFX.spawn();
   updateHUD();
   return m;
 }
 function clearMonsters(){
-  monsters.forEach(function(m){ scene.remove(m.group); });
+  monsters.forEach(function(m){ stopMonsterVoice(m,0.1); scene.remove(m.group); });
   monsters=[];
 }
 function startWave(n){
@@ -1571,6 +1856,7 @@ function killMonster(m, point){
   var gained=m.score + (wave-1)*10;
   score+=gained;
   SFX.die();
+  stopMonsterVoice(m,0.3);
   if(navigator.vibrate) navigator.vibrate([25,40,25]);
   burst(m.group.position.clone().add(new THREE.Vector3(0,0.55*m.fullScale,0)),
         m.type==='bruto'?0xb06ee8:(m.type==='volador'?0x2ee6a8:0xff5a4e), 34, 1.7);
@@ -1582,8 +1868,9 @@ function startReload(){
   if(reloading>0||ammo===12) return;
   reloading=1.15; SFX.reload(); updateHUD();
 }
-function hurtPlayer(dmg, fromPos){
+function hurtPlayer(dmg, attacker){
   hp-=dmg; SFX.hurt();
+  if(attacker){ snarl(attacker); spawnBlood(attacker.group.position, dmg); }
   if(navigator.vibrate) navigator.vibrate(90);
   var v=$('dmgVin'); v.style.transition='none'; v.style.opacity='1';
   requestAnimationFrame(function(){ v.style.transition='opacity .5s ease'; v.style.opacity='0'; });
@@ -1597,6 +1884,7 @@ function resetGame(){
   clearMonsters();
   hp=100; score=0; kills=0; ammo=12; reloading=0; fireCooldown=0; shake=0;
   spawnQueue=0; betweenTimer=0;
+  $('bloodFx').innerHTML='';
   updateHUD();
 }
 function beginPlay(){
@@ -2182,7 +2470,7 @@ $('pauseBtn').addEventListener('click', function(){
   $('pauseInfo').textContent='Oleada '+wave+' · '+score+' puntos · '+kills+' monstruos eliminados.';
   $('pauseWrap').classList.remove('hidden');
 });
-$('btnResume').addEventListener('click', function(){ paused=false; $('pauseWrap').classList.add('hidden'); });
+$('btnResume').addEventListener('click', function(){ audio(); paused=false; $('pauseWrap').classList.add('hidden'); });
 $('btnQuit').addEventListener('click', toMenu);
 $('btnMenu').addEventListener('click', toMenu);
 $('btnAgain').addEventListener('click', function(){
@@ -2435,7 +2723,7 @@ function step(dt, frame){
         m.parts.body.position.z=Math.sin(Math.min(1,(1.6-Math.max(0,m.attackCd))/1.6)*Math.PI)*0.22;
         if(m.attackCd<=0){
           m.attackCd=1.6;
-          hurtPlayer(m.dmg, m.group.position);
+          hurtPlayer(m.dmg, m);
           var back=m.group.position.clone().sub(playerPos); back.y=0; back.normalize();
           var bx=m.group.position.x+back.x*0.7, bz=m.group.position.z+back.z*0.7;
           if(!blockedFor(m,bx,bz,0.22)){ m.group.position.x=bx; m.group.position.z=bz; }
@@ -2590,6 +2878,8 @@ function step(dt, frame){
       m.parts.ring.scale.setScalar(blobScale);
     }
   }
+
+  updateMonsterAudio();
 
   // particles & tracers
   for(var p=particles.length-1;p>=0;p--){
